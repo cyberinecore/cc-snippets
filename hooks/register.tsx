@@ -2,7 +2,7 @@ import type { EngineInterface, PluginOptions, PromptDecoration, Register, Render
 import type { Draft, Filter, FormOp, InlineCap, Library, LoadError, MoveTarget, Snippet, SnippetMode, SnippetSource, SortBy, TrashItem, Usage, View } from '../types'
 import { insertAt, redirectEdit } from '../src/caret'
 import type { Layout, Placement } from '../src/look'
-import { BULLET, DOCK_CHROME, FIELDS, INLINE_CHROME, PAGE_SIZE, PIN_MARK, FORM_TITLE, LOOK, fit, layoutFor, pageSizeOf, metaLine, modeLabel, otherMode, plainLine, previewOf, rowColumns, shortDesc, sourceLetter, padStartCells, textRows, wrappedRows } from '../src/look'
+import { BULLET, DOCK_CHROME, FIELDS, fillRefusalNote, INLINE_CHROME, PAGE_SIZE, PIN_MARK, FORM_TITLE, LOOK, fit, layoutFor, pageSizeOf, metaLine, modeLabel, otherMode, plainLine, previewOf, rowColumns, shortDesc, sourceLetter, padStartCells, textRows, wrappedRows } from '../src/look'
 import { applyDraftPatch, cleanFolder, folderOf, isUnder, joinPath, valueOf, mergeSources, parseSnippet, serializeSnippet, shortSlug, slugFromPath, slugify, titleFromDraft, trashSlug } from '../src/model'
 import { clockValues, placeholdersOf, renderBody } from '../src/placeholders'
 import { rank, reorderPinned } from '../src/search'
@@ -108,7 +108,7 @@ type SaveResult = { ok: true; saved: Saved } | { ok: false; error: string }
 type ApplyOutcome =
   | { kind: 'filled'; text: string; caret: number; pendingCaret: number | null }
   | { kind: 'submitted' }
-  | { kind: 'refused'; reason: string }
+  | { kind: 'refused'; reason: string; fill?: true }
 
 function trimSlashes(path: string): string {
   let out = path
@@ -420,7 +420,7 @@ async function applySnippet($: EngineInterface, s: Snippet, values: Record<strin
   const filled = held
     ? await $.prompt.fill({ text: planned.text, mode: 'replace', cursor: planned.caret })
     : await $.prompt.fill({ text: rendered.text, mode: hasDraft ? 'insert' : 'replace', cursor: planned.caret })
-  if (!filled.isFilled) return { kind: 'refused', reason: filled.refusal ?? 'the prompt box did not take the text' }
+  if (!filled.isFilled) return { kind: 'refused', reason: filled.refusal ?? 'the prompt box did not take the text', fill: true }
   if (held) await $.state.set(heldRef, null)
   const pendingCaret = planned.caret !== filled.cursor && filled.text === planned.text ? planned.caret : null
   return { kind: 'filled', text: filled.text, caret: filled.cursor, pendingCaret }
@@ -436,7 +436,7 @@ async function applyNow($: EngineInterface, s: Snippet, values: Record<string, s
     outcome = await applySnippet($, s, values, mode)
   }
   if (outcome.kind === 'refused') {
-    $.ui.toast(`snippets: not applied (${outcome.reason})`)
+    $.ui.toast(outcome.fill ? fillRefusalNote(outcome.reason, 'snippet') : `snippets: not applied (${outcome.reason})`)
     return
   }
   await closePicker($)
@@ -704,7 +704,7 @@ async function editBodyInPrompt($: EngineInterface, target: Saved): Promise<void
   await closePicker($)
   const filled = await $.prompt.fill({ text: target.body, mode: 'replace', decorations: [bodyEditHint(target.title, target.body)] })
   if (!filled.isFilled) {
-    $.ui.toast(`snippets: the prompt box did not take the body (${filled.refusal ?? 'unknown'})`)
+    $.ui.toast(fillRefusalNote(filled.refusal, 'body'))
     return
   }
   await $.state.set(bodyEditRef, { slug: target.slug, title: target.title, path: target.path, text: target.body, paused: false, seq: 0 })

@@ -3,7 +3,7 @@ import type { Snippet } from '../types'
 import { cleanFolder, folderOf, isUnder, joinPath, mergeSources, parseFrontmatter, parseSnippet, serializeSnippet, slugFromPath, slugify, titleFromDraft, trashSlug } from '../src/model'
 import { clockValues, placeholdersOf, renderBody } from '../src/placeholders'
 import { rank, reorderPinned } from '../src/search'
-import { cellWidth, fit, padStartCells, plainLine, rowColumns, textRows, wrappedRows } from '../src/look'
+import { cellWidth, fillRefusalNote, fit, padStartCells, plainLine, rowColumns, textRows, wrappedRows } from '../src/look'
 import { insertAt, redirectEdit } from '../src/caret'
 
 const snip = (over: Partial<Snippet>): Snippet => ({
@@ -340,5 +340,21 @@ describe('v0.2 helpers', () => {
     const recent = { a: 10, c: 20 }
     expect(rank(list, '', usage, { recent, by: 'used' }).map(s => s.slug)).toEqual(['b', 'a', 'c'])
     expect(rank(list, '', usage, { recent, by: 'recent' }).map(s => s.slug)).toEqual(['b', 'c', 'a'])
+  })
+})
+
+describe('fill refusal notes', () => {
+  test('unanswered says the text may have landed, and for a body warns that Enter would send it', () => {
+    expect(fillRefusalNote('unanswered', 'snippet')).toBe('snippets: the prompt box did not confirm the snippet, so it may be there; check the prompt before inserting again')
+    expect(fillRefusalNote('unanswered', 'body')).toMatch(/may be there; if it is, clear it before Enter, which would send it instead of saving$/)
+  })
+
+  test('dialog and no_composer say the text was not inserted and why', () => {
+    expect(fillRefusalNote('dialog', 'body')).toBe('snippets: the body was not inserted (a dialog holds the keys)')
+    expect(fillRefusalNote('no_composer', 'snippet')).toBe('snippets: the snippet was not inserted (this session has no prompt box)')
+  })
+
+  test('an absent cause, as a hook refusal arrives, keeps the refusing arm', () => {
+    expect(fillRefusalNote(undefined, 'body')).toBe('snippets: the body was not inserted (the prompt box did not take it)')
   })
 })

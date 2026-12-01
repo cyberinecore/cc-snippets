@@ -180,3 +180,16 @@ export function wrappedRows(labels: readonly string[], width: number, gap: numbe
   }
   return rows
 }
+
+
+export function fillRefusalNote(refusal: string | undefined, what: 'snippet' | 'body'): string {
+  const subject = what === 'body' ? 'the body' : 'the snippet'
+  if (refusal === 'unanswered') {
+    return what === 'body'
+      ? 'snippets: the prompt box did not confirm the body, so it may be there; if it is, clear it before Enter, which would send it instead of saving'
+      : 'snippets: the prompt box did not confirm the snippet, so it may be there; check the prompt before inserting again'
+  }
+  if (refusal === 'dialog') return `snippets: ${subject} was not inserted (a dialog holds the keys)`
+  if (refusal === 'no_composer') return `snippets: ${subject} was not inserted (this session has no prompt box)`
+  return `snippets: ${subject} was not inserted (${refusal ?? 'the prompt box did not take it'})`
+}

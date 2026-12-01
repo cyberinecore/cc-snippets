@@ -13,10 +13,10 @@ const FIXTURES: Record<string, string> = {
   [`${ROOT}/broken.md`]: '---\ndesc: no title here\n---\nbody\n',
 }
 
-type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[] }
+type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[]; refusal: string | null; toasts: string[] }
 
 function world(on: On, options: { isPlaced?: boolean; env?: Record<string, string>; project?: string } = {}): World {
-  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [] }
+  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [], refusal: null, toasts: [] }
   let tick = 1
   for (const [p, text] of Object.entries(FIXTURES)) w.files.set(p, { text, mtimeMs: tick++ })
   const isDir = (p: string) => p === '/' || [...w.files.keys()].some(f => f.startsWith(`${p}/`))
@@ -73,10 +73,11 @@ function world(on: On, options: { isPlaced?: boolean; env?: Record<string, strin
   })
   on('ui.status', async () => ({ value: undefined }))
   on('ui.log', async () => ({ value: undefined }))
-  on('ui.toast', async () => ({ value: undefined }))
+  on('ui.toast', async ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('prompt.read', async () => ({ value: { ...w.box } }))
   on('prompt.fill', async ($, e) => {
     w.fills.push(e.text)
+    if (w.refusal) return { isFilled: false, text: w.box.text, cursor: w.box.cursor, refusal: w.refusal as 'no_composer' | 'dialog' | 'unanswered' }
     if (e.decorations) w.decorations.push(...e.decorations)
     w.cursors.push(e.cursor)
     const cursor = w.honorCursor && e.cursor !== undefined ? Math.min(e.cursor, e.text.length) : e.text.length
@@ -480,6 +481,29 @@ describe('manage', () => {
     await ui.press({ key: 'save' })
     expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')).toMatch(/changed on disk/)
     expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toMatch(/Changed elsewhere/)
+    await ui.unmount()
+  })
+
+  test('a body edit the prompt box refuses says so and starts no edit; a hook refusal reaches the plugin with no cause', async ($, on) => {
+    const w = world(on)
+    w.refusal = 'unanswered'
+    await $.command.run(run('plan'))
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(60, 'dock') })
+    await ui.press({ key: 'details' })
+    await ui.press({ key: 'edit-body' })
+    expect(w.toasts).toEqual(['snippets: the body was not inserted (the prompt box did not take it)'])
+    const r = await $.prompt.submit({ text: 'a normal prompt', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('a snippet insert the prompt box refuses says it was not inserted', async ($, on) => {
+    const w = world(on)
+    w.refusal = 'dialog'
+    await $.command.run(run('plan'))
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(60, 'dock') })
+    await ui.press({ key: `r:${ROOT}/multi-line.md` })
+    expect(w.toasts).toContain('snippets: the snippet was not inserted (the prompt box did not take the text)')
     await ui.unmount()
   })
 

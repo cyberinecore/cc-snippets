@@ -2,6 +2,10 @@
 
 All notable changes to Cyberine Snippets. Versions follow `version` in `.claude-plugin/plugin.json`.
 
+## [0.2.21] - 2026-12-02
+
+- When the prompt box does not take a snippet or a body to edit, the message now says why in plain words: a dialog holds the keys, or the session has no prompt box. When the box was asked but never answered (`unanswered`, Claude Code 2.1.332 and later), the message says the text may be there and to check the prompt before inserting again; for a body it warns that Enter would send that text instead of saving it. Before, both cases said the text was not applied.
+
 ## [0.2.20] - 2026-11-25
 
 - In the desktop app, a minimized picker (the `widget` seat, first seen in Claude Code 2.1.332) is laid out like the docked pane, sized from its own rows, instead of like the inline block above the prompt.

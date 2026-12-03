@@ -786,6 +786,42 @@ describe('insert at the caret with ;;', () => {
     expect(w.statuses.filter(s => s !== undefined)).toEqual([])
   })
 
+  const editBodyFromTrigger = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1]) => {
+    const w = world(on)
+    const clock = mock.clock(on)
+    on('prompt.edit', async ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }))
+    await $.command.run(run('reload'))
+    await editOf($.prompt)(typeTrigger('keep ;this', 6))
+    await clock.advance(1)
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(60, 'dock') })
+    await ui.press({ key: 'details' })
+    await ui.press({ key: 'edit-body' })
+    return { w, ui }
+  }
+
+  test('a body edited from the ;; picker saves on Enter and the held draft comes back with its caret', async ($, on) => {
+    const { w, ui } = await editBodyFromTrigger($, on)
+    const r = await $.prompt.submit({ text: 'Edited from the trigger', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/saved the body of "Plan before coding" \(.+\); nothing was sent to Claude\. Your draft is back in the prompt\./)
+    expect(w.submits).toHaveLength(0)
+    expect([...w.files.values()].some(f => f.text.endsWith('---\nEdited from the trigger\n'))).toBe(true)
+    expect(w.fills[w.fills.length - 1]).toBe('keep this')
+    if (w.cursors[w.cursors.length - 1] !== undefined) expect(w.cursors[w.cursors.length - 1]).toBe(5)
+    const after = await $.prompt.submit({ text: 'a normal prompt', wait: false, origin: { kind: 'composer' } })
+    expect(after.drop).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('/sn cancel on a body edited from the ;; picker puts the held draft back', async ($, on) => {
+    const { w, ui } = await editBodyFromTrigger($, on)
+    const r = await $.command.run(run('cancel'))
+    expect(r.text).toMatch(/nothing was saved\. Your draft is back in the prompt\./)
+    expect(w.fills[w.fills.length - 1]).toBe('keep this')
+    const after = await $.prompt.submit({ text: 'a normal prompt', wait: false, origin: { kind: 'composer' } })
+    expect(after.drop).toBeUndefined()
+    await ui.unmount()
+  })
+
   test('a submit-mode snippet picked from ;; is inserted, not sent', async ($, on) => {
     const w = world(on)
     const clock = mock.clock(on)

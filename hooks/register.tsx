@@ -707,9 +707,12 @@ async function editBodyInPrompt($: EngineInterface, target: Saved): Promise<void
   const filled = await $.prompt.fill({ text: target.body, mode: 'replace', decorations: [bodyEditHint(target.title, target.body)] })
   if (!filled.isFilled) {
     $.ui.toast(fillRefusalNote(filled.refusal, 'body'))
+    await restoreHeld($, 'body not filled')
     return
   }
-  await $.state.set(bodyEditRef, { slug: target.slug, title: target.title, path: target.path, text: target.body, paused: false, seq: 0 })
+  const { value: held } = await $.state.get(heldRef)
+  await $.state.set(heldRef, null)
+  await $.state.set(bodyEditRef, { slug: target.slug, title: target.title, path: target.path, text: target.body, paused: false, seq: 0, ...(held && held.text ? { draft: held } : {}) })
   await $.state.set(endedEditRef, null)
   $.ui.status(editingStatus(target.title))
 }
@@ -1428,6 +1431,10 @@ async function runCommand($: EngineInterface, args: string): Promise<{ text?: st
       const { value: editing } = await $.state.get(bodyEditRef)
       if (editing) {
         await endBodyEdit($)
+        if (editing.draft) {
+          await $.prompt.fill({ text: editing.draft.text, mode: 'replace', cursor: editing.draft.cursor })
+          return { text: `snippets: stopped editing "${editing.title}"; nothing was saved. Your draft is back in the prompt.` }
+        }
         return { text: `snippets: stopped editing "${editing.title}"; nothing was saved` }
       }
       const { value: ended } = await $.state.get(endedEditRef)
@@ -1509,8 +1516,9 @@ export const register: Register = (on, options) => {
     const r = await saveDraft($, 'edit', s.path, { ...draftFrom(s, 'edit'), body: e.text })
     if (!r.ok) return { drop: `snippets: not saved: ${r.error}. Your text was not sent; /sn cancel stops editing.` }
     await endBodyEdit($, true)
-    await $.prompt.fill({ text: '', mode: 'replace' })
-    return { drop: `snippets: saved the body of "${r.saved.title}" (${r.saved.path}); nothing was sent to Claude.` }
+    await $.prompt.fill(editing.draft ? { text: editing.draft.text, mode: 'replace', cursor: editing.draft.cursor } : { text: '', mode: 'replace' })
+    const draftNote = editing.draft ? ' Your draft is back in the prompt.' : ''
+    return { drop: `snippets: saved the body of "${r.saved.title}" (${r.saved.path}); nothing was sent to Claude.${draftNote}` }
   }).catch(async ($, e, next) => {
     if (next.called || e.origin.kind !== 'composer' || e.text.trimStart().startsWith('/')) return next(e)
     const editing = await $.state.get(bodyEditRef).then(r => r.value, () => true)

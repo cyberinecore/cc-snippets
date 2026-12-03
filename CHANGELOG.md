@@ -2,6 +2,10 @@
 
 All notable changes to Cyberine Snippets. Versions follow `version` in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+- In a terminal narrower than about 110 columns, where Claude Code does not place a pane that `;;` opens, the notice is now a toast that says to type `/sn` instead. Before, it was a status line that stayed pinned under the prompt even after `/sn` had opened the picker, and a narrow terminal cut off its last half.
+
 ## [0.2.21] - 2026-12-02
 
 - When the prompt box does not take a snippet or a body to edit, the message now says why in plain words: a dialog holds the keys, or the session has no prompt box. When the box was asked but never answered (`unanswered`, Claude Code 2.1.332 and later), the message says the text may be there and to check the prompt before inserting again; for a body it warns that Enter would send that text instead of saving it. Before, both cases said the text was not applied.

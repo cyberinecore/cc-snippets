@@ -54,6 +54,7 @@ const SNIPPETS_DIR_KEY = 'cyberine-snippets.snippets_dir'
 
 const PLUGIN_NAME = 'cyberine-snippets'
 const CLEAR_GRACE_MS = 250
+const NARROW_TRIGGER_NOTE = 'snippets: ;; needs a terminal 110+ columns wide; your draft is back. Type /sn to open the picker at this width.'
 
 type PromptChangeLike = { text: string; cursor: number; origin: { kind: string; name?: string } }
 
@@ -401,7 +402,8 @@ async function focusFromTrigger($: EngineInterface): Promise<void> {
     await $.ui.close({ id: PANE })
     await restoreHeld($, 'not placed')
     $.ui.log(`trigger: not placed: ${r.reason}`, { to: 'debug' })
-    $.ui.status('Snippets picker needs a wider terminal (about 110+ columns); your draft is back. /sn opens it at any width.')
+    // DECISION: the narrow-terminal notice is a toast, not $.ui.status, because a status stays pinned under the prompt after /sn opens the picker and shares the one status line with body edit.
+    $.ui.toast(NARROW_TRIGGER_NOTE)
   }
 }
 

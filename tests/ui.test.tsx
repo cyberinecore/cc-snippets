@@ -13,10 +13,10 @@ const FIXTURES: Record<string, string> = {
   [`${ROOT}/broken.md`]: '---\ndesc: no title here\n---\nbody\n',
 }
 
-type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[]; refusal: string | null; toasts: string[] }
+type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[]; refusal: string | null; toasts: string[]; statuses: Array<string | undefined> }
 
 function world(on: On, options: { isPlaced?: boolean; env?: Record<string, string>; project?: string } = {}): World {
-  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [], refusal: null, toasts: [] }
+  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [], refusal: null, toasts: [], statuses: [] }
   let tick = 1
   for (const [p, text] of Object.entries(FIXTURES)) w.files.set(p, { text, mtimeMs: tick++ })
   const isDir = (p: string) => p === '/' || [...w.files.keys()].some(f => f.startsWith(`${p}/`))
@@ -71,7 +71,7 @@ function world(on: On, options: { isPlaced?: boolean; env?: Record<string, strin
     if (target) w.focuses.push(target)
     return {}
   })
-  on('ui.status', async () => ({ value: undefined }))
+  on('ui.status', async ($, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('ui.log', async () => ({ value: undefined }))
   on('ui.toast', async ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('prompt.read', async () => ({ value: { ...w.box } }))
@@ -774,7 +774,7 @@ describe('insert at the caret with ;;', () => {
 
   })
 
-  test('when the picker cannot open, the held draft goes back unchanged', async ($, on) => {
+  test('when the picker cannot open, the held draft goes back unchanged and a toast, not a pinned status, says to use /sn', async ($, on) => {
     const w = world(on, { isPlaced: false })
     const clock = mock.clock(on)
     on('prompt.edit', async ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }))
@@ -782,6 +782,8 @@ describe('insert at the caret with ;;', () => {
     await editOf($.prompt)(typeTrigger('keep ;this', 6))
     await clock.advance(1)
     expect(w.fills[w.fills.length - 1]).toBe('keep this')
+    expect(w.toasts).toContain('snippets: ;; needs a terminal 110+ columns wide; your draft is back. Type /sn to open the picker at this width.')
+    expect(w.statuses.filter(s => s !== undefined)).toEqual([])
   })
 
   test('a submit-mode snippet picked from ;; is inserted, not sent', async ($, on) => {

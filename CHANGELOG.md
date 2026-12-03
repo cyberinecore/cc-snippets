@@ -2,7 +2,7 @@
 
 All notable changes to Cyberine Snippets. Versions follow `version` in `.claude-plugin/plugin.json`.
 
-## [Unreleased]
+## [0.2.22] - 2026-12-04
 
 - Editing a snippet body after opening the picker with `;;` now saves on Enter. Before, Enter was dropped with "the picker is holding your draft" and the body could not be saved on that route (seen on Claude Code 2.1.332 to 2.1.335; `/sn` was not affected). The draft you had when you typed `;;` comes back in the prompt, with its caret, after the save or after `/sn cancel`.
 - In a terminal narrower than about 110 columns, where Claude Code does not place a pane that `;;` opens, the notice is now a toast that says to type `/sn` instead. Before, it was a status line that stayed pinned under the prompt even after `/sn` had opened the picker, and a narrow terminal cut off its last half.

@@ -9,6 +9,8 @@ Every place where this plugin depends on Claude Code behaviour. `cc-plugin-compa
 | `session.start` (resets caches, registers /snippets and /sn via `$.command.register`) | hooks/register.tsx | 2.1.287 | the commands are missing |
 | `command.run` matcher `{ command: 'sn' / 'snippets' }` | hooks/register.tsx | 2.1.287 | /sn and /snippets do nothing |
 | `ui.render` / `ui.focus` matcher `{ component: 'Pane', requestId }`, `ui.close` | hooks/register.tsx | 2.1.287 | the picker pane does not draw or take keys |
+| `$.ui.open` from the `;;` trigger (a `prompt.edit` hook and a `$.clock.after` refocus) counts as unasked: placed from 144 columns, 110 once the person has opened the pane; `/sn` is asked and places at any width (seen live on 2.1.335) | hooks/register.tsx (openPicker, focusFromTrigger) | 2.1.287 | `;;` opens nothing in a narrower terminal; the plugin gives the draft back and a toast points to `/sn` |
+| The plugin's own `$.ui.close` did not run its `ui.close` hook in live 2.1.332 to 2.1.335 runs (no `trigger: restore` in the debug log), so every path that closes the pane itself releases or restores the held draft explicitly | hooks/register.tsx (editBodyInPrompt, the save-draft path) | 2.1.287 | if Claude Code starts running it, `restoreHeld` runs twice; it is a no-op once the held draft is cleared |
 | `prompt.submit` with `.catch` handler, `next.called`, `next.error.kind`, `{ drop }` result | hooks/register.tsx | 2.1.287 | Enter during a body edit sends the body instead of saving it |
 | `prompt.edit` result passthrough, `start`/`end` caret | hooks/register.tsx | 2.1.287 | caret placement and the edit text break |
 | `prompt.change` hooked by name (no `prompt.*` wildcard, so sec-default prints no skip notices) | hooks/register.tsx | 2.1.300 | the plugin fails validate and stops loading; pause, resume and clear detection stop |
@@ -41,4 +43,4 @@ Every place where this plugin depends on Claude Code behaviour. `cc-plugin-compa
 | Headless `claude -p`: commands run, no pane drawn | README.md (requirements), hooks/register.tsx | 2.1.287 | `/sn list` fails or a pane open hangs |
 | `claude plugin validate --strict` type-checks the hooks module and tests against the build's `claude-code.d.ts` (2.1.323); CI runs it on `latest` | .github/workflows, hooks/register.tsx, tests/ui.test.tsx | 2.1.323 | CI fails on any type the build renames, moves or widens |
 
-Last verified: 2.1.332 (Claude Code), 2026-11-25
+Last verified: 2.1.335 (Claude Code), 2026-12-04

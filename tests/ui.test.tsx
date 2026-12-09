@@ -94,6 +94,17 @@ function world(on: On, options: { isPlaced?: boolean; env?: Record<string, strin
 type EditCall = { edit: (e: PromptEditInput) => Promise<PromptEditResult> }
 type ChangeCall = { change: (e: { text: string; cursor: number; origin: { kind: string; name?: string } }) => Promise<unknown> }
 const editOf = (p: unknown) => (p as EditCall).edit
+const changeOf = (p: unknown) => (p as ChangeCall).change
+const stateOf = (on: On) => {
+  const last = new Map<string, unknown>()
+  on('state.set', async ($, e, next) => {
+    if (e.plugin === PLUGIN) last.set(e.key, e.value)
+    return next(e)
+  })
+  return last
+}
+const hasPromptChange = (p: unknown) => typeof (p as Partial<ChangeCall>).change === 'function'
+const engineChange = (on: On) => on('prompt.change', async ($, e) => ({ text: (e as { text: string }).text }))
 
 const run = (args: string) => ({ command: 'sn', args, origin: { kind: 'composer' as const }, presentation: { isFullscreen: true, columns: 150 } })
 
@@ -531,9 +542,6 @@ describe('manage', () => {
     await ui.unmount()
     expect(w.fills[0]).toMatch(/^Before writing code:/)
   }
-  const changeOf = (p: unknown) => (p as ChangeCall).change
-  const hasPromptChange = (p: unknown) => typeof (p as Partial<ChangeCall>).change === 'function'
-  const engineChange = (on: On) => on('prompt.change', async ($, e) => ({ text: (e as { text: string }).text }))
 
   test('a recalled history entry stops body editing, so Enter sends it instead of saving it', async ($, on) => {
     if (!hasPromptChange($.prompt)) return
@@ -667,6 +675,32 @@ describe('manage', () => {
     expect((await $.command.run(run('cancel'))).text).toBe('snippets: editing "Plan before coding" had already stopped; nothing was saved')
   })
 
+  test('a Ctrl+S stash during a body edit (a clear origin) ends the edit, saves nothing and fills nothing back', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    const state = stateOf(on)
+    const clock = mock.clock(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    expect(state.get('bodyEdit')).toEqual(expect.objectContaining({ title: 'Plan before coding' }))
+    const fillsBefore = w.fills.length
+    const original = w.files.get(`${ROOT}/multi-line.md`)?.text
+    await changeOf($.prompt)({ text: '', cursor: 0, origin: { kind: 'clear' } })
+    await clock.advance(250)
+    expect(state.get('bodyEdit')).toBeNull()
+    expect(w.toasts).toContain('snippets: stopped editing "Plan before coding"; nothing was saved')
+    expect(w.statuses[w.statuses.length - 1]).toBeUndefined()
+    expect(w.fills).toHaveLength(fillsBefore)
+    expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toBe(original)
+    const stashed = 'Before writing code:\n1. Restate the goal.\n2. List the files.'
+    await changeOf($.prompt)({ text: stashed, cursor: stashed.length, origin: { kind: 'engine' } })
+    const r = await $.prompt.submit({ text: stashed, wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toBeUndefined()
+    expect(w.submits).toEqual([stashed])
+    expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toBe(original)
+    expect((await $.command.run(run('cancel'))).text).toBe('snippets: editing "Plan before coding" had already stopped; nothing was saved')
+  })
+
   test('/sn cancel after a saved body edit says nothing was being edited', async ($, on) => {
     const w = world(on)
     await startBodyEdit($, w)
@@ -786,8 +820,9 @@ describe('insert at the caret with ;;', () => {
     expect(w.statuses.filter(s => s !== undefined)).toEqual([])
   })
 
-  const editBodyFromTrigger = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1]) => {
+  const editBodyFromTrigger = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], before: (on: On) => void = () => {}) => {
     const w = world(on)
+    before(on)
     const clock = mock.clock(on)
     on('prompt.edit', async ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }))
     await $.command.run(run('reload'))
@@ -796,7 +831,7 @@ describe('insert at the caret with ;;', () => {
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(60, 'dock') })
     await ui.press({ key: 'details' })
     await ui.press({ key: 'edit-body' })
-    return { w, ui }
+    return { w, ui, clock }
   }
 
   test('a body edited from the ;; picker saves on Enter and the held draft comes back with its caret', async ($, on) => {
@@ -817,6 +852,51 @@ describe('insert at the caret with ;;', () => {
     const r = await $.command.run(run('cancel'))
     expect(r.text).toMatch(/nothing was saved\. Your draft is back in the prompt\./)
     expect(w.fills[w.fills.length - 1]).toBe('keep this')
+    const after = await $.prompt.submit({ text: 'a normal prompt', wait: false, origin: { kind: 'composer' } })
+    expect(after.drop).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('a Ctrl+S stash while ;; holds a draft keeps the held draft for the picker and fills nothing until a snippet lands in it', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    const state = stateOf(on)
+    const clock = mock.clock(on)
+    on('prompt.edit', async ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }))
+    engineChange(on)
+    await $.command.run(run('reload'))
+    await editOf($.prompt)(typeTrigger('keep ;this', 6))
+    await clock.advance(1)
+    const fillsBefore = w.fills.length
+    await changeOf($.prompt)({ text: '', cursor: 0, origin: { kind: 'clear' } })
+    await clock.advance(250)
+    expect(w.fills).toHaveLength(fillsBefore)
+    expect(state.get('held')).toEqual({ text: 'keep this', cursor: 5 })
+    expect(state.get('bodyEdit') ?? null).toBeNull()
+    const sent = await $.prompt.submit({ text: 'typed after the stash', wait: false, origin: { kind: 'composer' } })
+    expect(sent.drop).toMatch(/holding your draft/)
+    expect(w.submits).toHaveLength(0)
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(60, 'dock') })
+    await ui.press({ key: `r:${ROOT}/multi-line.md` })
+    expect(w.fills[w.fills.length - 1]).toBe('keep Before writing code:\n1. Restate the goal.\n2. List the files.this')
+    expect(state.get('held')).toBeNull()
+    await ui.unmount()
+  })
+
+  test('a Ctrl+S stash during a body edited from ;; ends the edit, saves nothing and puts no draft back unasked', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    let state = new Map<string, unknown>()
+    const { w, ui, clock } = await editBodyFromTrigger($, on, o => { state = stateOf(o); engineChange(o) })
+    expect(state.get('bodyEdit')).toEqual(expect.objectContaining({ draft: { text: 'keep this', cursor: 5 } }))
+    const fillsBefore = w.fills.length
+    const original = w.files.get(`${ROOT}/multi-line.md`)?.text
+    await changeOf($.prompt)({ text: '', cursor: 0, origin: { kind: 'clear' } })
+    await clock.advance(250)
+    expect(state.get('bodyEdit')).toBeNull()
+    expect(state.get('held')).toBeNull()
+    expect(w.toasts).toContain('snippets: stopped editing "Plan before coding"; nothing was saved')
+    expect(w.fills).toHaveLength(fillsBefore)
+    expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toBe(original)
     const after = await $.prompt.submit({ text: 'a normal prompt', wait: false, origin: { kind: 'composer' } })
     expect(after.drop).toBeUndefined()
     await ui.unmount()

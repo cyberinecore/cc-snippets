@@ -89,7 +89,7 @@ A snippet with `{{name}}` or `{{name:default}}` asks for the values first. Enter
 
 ### Insert into the prompt you are writing
 
-Type `;;` where the snippet should go. The plugin holds your draft, opens the picker, and puts the draft back with the snippet inserted at that spot; a `submit` snippet is inserted too, never sent. Esc gives the draft back unchanged. `/snippets` itself starts from an empty prompt box, since typing a command replaces what the box held.
+Type `;;` where the snippet should go. The plugin holds your draft, opens the picker, and puts the draft back with the snippet inserted at that spot; a `submit` snippet is inserted too, never sent. Esc gives the draft back unchanged. `/snippets` itself starts from an empty prompt box, since typing a command replaces what the box held. In shell mode (after `!`) `;;` stays plain text, since a shell `case` ends with it; this needs Claude Code 2.1.346 or newer.
 
 ![Typing ;; in a draft opens the picker and holds the draft](assets/screenshot-trigger-before.png)
 
@@ -157,6 +157,7 @@ The picker keeps the snippets it loaded. When you open it, it compares the file 
   - `session.start`: registers `/snippets` and `/sn` and loads the snippet folders.
   - `command.run` for `/snippets` and `/sn`: runs the subcommands above.
   - `ui.render` and `ui.focus` for its own pane only: draws the picker and remembers which result is focused, for the preview and for `o`, `d`, Details and Delete.
+  - `ui.render` for the hint line under the prompt: reads whether the prompt is in shell mode, so `;;` opens nothing there. The line itself passes through unchanged.
   - `ui.close`: when its own pane closes while a `;;` draft is held, puts that draft back in the prompt box. It ignores every other pane.
   - `prompt.edit`: notices `;;` in the prompt box, and redirects the first keystroke after a fill to the `{{cursor}}` mark. While a body is edited, it remembers the edited text in the session only, to know when you come back to it after recalling a history entry, and it adds the dim save hint drawn after the text, which never enters the text. Every other edit passes through unchanged.
   - `prompt.change`: when the box changes without a typed edit, it drops a pending `{{cursor}}` redirect, a clear or an emptied box stops a body edit without saving, a recalled history entry pauses it, and getting the edited text back resumes it. The plugin hooks no other prompt event.

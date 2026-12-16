@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
-import type { On, PromptEditInput, PromptEditResult } from 'claude-code'
+import type { On, PromptEditInput, PromptEditResult, RenderInput } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
 
 const PLUGIN = 'cyberine-snippets'
@@ -731,6 +731,35 @@ describe('insert at the caret with ;;', () => {
     await ui.press({ key: `r:${ROOT}/multi-line.md` })
     expect(w.fills[w.fills.length - 1]).toBe('fix Before writing code:\n1. Restate the goal.\n2. List the files.tail')
     await ui.unmount()
+  })
+
+  test('typing ;; after ! in shell mode types it and opens nothing, and works again after shell mode ends', async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on)
+    const state = new Map<string, unknown>()
+    on('state.set', async ($, e, next) => {
+      if (e.plugin === PLUGIN) state.set(e.key, e.value)
+      return next(e)
+    })
+    on('prompt.edit', async ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }))
+    on('ui.render', { component: 'PromptHint' }, async ($, e) => {
+      const { Text } = $.ui.resolve(e)
+      return <Text>hint</Text>
+    })
+    const hintProps = (extra: object) => ({ isDraft: true, isWorking: false, hint: '', ...extra }) as RenderInput<'PromptHint', 'terminal'>['props']
+    await $.command.run(run('reload'))
+    const shell = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'PromptHint', props: hintProps({ isShellMode: true }) })
+    const typed = await editOf($.prompt)(typeTrigger('case a in a) ls;', 16))
+    await clock.advance(1)
+    expect(typed.text).toBe('case a in a) ls;;')
+    expect(state.get('held') ?? null).toBeNull()
+    expect(w.fills).toHaveLength(0)
+    await shell.unmount()
+    const normal = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'PromptHint', props: hintProps({}) })
+    const held = await editOf($.prompt)(typeTrigger('fix ;tail', 5))
+    expect(held.text).toBe('')
+    expect(state.get('held')).toEqual({ text: 'fix tail', cursor: 4 })
+    await normal.unmount()
   })
 
   describe('the caret after the snippet lands', () => {

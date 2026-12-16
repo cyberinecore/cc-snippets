@@ -5,6 +5,7 @@ All notable changes to Cyberine Snippets. Versions follow `version` in `.claude-
 ## [0.2.23] - 2026-12-16
 
 - Undo (`Ctrl+_`) after you recall an older prompt while editing a snippet body now resumes the edit when it brings your edited text back, so Enter saves the body. Before, the edit stayed paused over your own text and Enter sent the body to Claude (seen on Claude Code 2.1.348, where undo restores the whole edited text).
+- In shell mode (after `!`) `;;` is now plain text, so a shell `case` can be typed (Claude Code 2.1.346 and later). Before, it opened the picker, and closing that brought the command back outside shell mode, where Enter sent it to Claude instead of running it.
 
 ## [0.2.22] - 2026-12-04
 

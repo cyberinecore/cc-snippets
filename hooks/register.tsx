@@ -89,6 +89,7 @@ const HELP = [
 
 let isWriting = false
 let lastPaneRows = 0
+let isShellPrompt = false
 let refocus: { key: string; n: number } | null = null
 let pinMoves: Promise<void> = Promise.resolve()
 
@@ -1480,6 +1481,11 @@ export const register: Register = (on, options) => {
     return renderPane($, e)
   })
 
+  on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+    isShellPrompt = (e.props as { isShellMode?: boolean }).isShellMode === true
+    return next(e)
+  })
+
   on('ui.close', async ($, e, next) => {
     const r = await next(e)
     if (e.id === PANE) await restoreHeld($, `close by ${e.origin.kind}`)
@@ -1529,7 +1535,7 @@ export const register: Register = (on, options) => {
 
   on('prompt.edit', async ($, e, next) => {
     const isTrigger = e.inputText === TRIGGER.slice(-1) && e.start === e.end && e.start >= TRIGGER.length - 1 && e.text.slice(e.start - (TRIGGER.length - 1), e.start) === TRIGGER.slice(0, -1)
-    if (isTrigger) {
+    if (isTrigger && !isShellPrompt) {
       const { value: editing } = await $.state.get(bodyEditRef)
       if (!editing) {
         const cut = e.start - (TRIGGER.length - 1)

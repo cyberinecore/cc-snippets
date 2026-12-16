@@ -90,6 +90,7 @@ const HELP = [
 let isWriting = false
 let lastPaneRows = 0
 let isShellPrompt = false
+let savedEcho: { body: string; draft?: { text: string; cursor: number } } | null = null
 let refocus: { key: string; n: number } | null = null
 let pinMoves: Promise<void> = Promise.resolve()
 
@@ -716,6 +717,11 @@ async function editBodyInPrompt($: EngineInterface, target: Saved): Promise<void
   await $.state.set(bodyEditRef, { slug: target.slug, title: target.title, path: target.path, text: target.body, paused: false, seq: 0, ...(held && held.text ? { draft: held } : {}) })
   await $.state.set(endedEditRef, null)
   $.ui.status(editingStatus(target.title))
+}
+
+function withoutSavedBody(text: string, body: string): string | null {
+  if (text === body) return ''
+  return text.endsWith(`\n${body}`) ? text.slice(0, -body.length - 1) : null
 }
 
 function editingStatus(title: string): string {
@@ -1502,6 +1508,7 @@ export const register: Register = (on, options) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    savedEcho = null
     const { value: holding } = await $.state.get(heldRef)
     if (holding && e.origin.kind === 'composer' && !e.text.trimStart().startsWith('/')) {
       $.ui.log('trigger: blocked a composer submit while a draft is held', { to: 'debug' })
@@ -1522,6 +1529,7 @@ export const register: Register = (on, options) => {
     const r = await saveDraft($, 'edit', s.path, { ...draftFrom(s, 'edit'), body: e.text })
     if (!r.ok) return { drop: `snippets: not saved: ${r.error}. Your text was not sent; /sn cancel stops editing.` }
     await endBodyEdit($, true)
+    savedEcho = { body: e.text, draft: editing.draft }
     await $.prompt.fill(editing.draft ? { text: editing.draft.text, mode: 'replace', cursor: editing.draft.cursor } : { text: '', mode: 'replace' })
     const draftNote = editing.draft ? ' Your draft is back in the prompt.' : ''
     return { drop: `snippets: saved the body of "${r.saved.title}" (${r.saved.path}); nothing was sent to Claude.${draftNote}` }
@@ -1568,6 +1576,16 @@ export const register: Register = (on, options) => {
     const change = e as unknown as PromptChangeLike
     if (change.origin.kind === 'plugin' && change.origin.name === PLUGIN_NAME) return next(e)
     await $.state.set(pendingCursorRef, null)
+    if (change.origin.kind === 'engine' && savedEcho) {
+      const { body, draft } = savedEcho
+      savedEcho = null
+      const kept = withoutSavedBody(change.text, body)
+      if (kept !== null) {
+        const passed = await next(e)
+        await $.prompt.fill({ text: kept, mode: 'replace', cursor: draft?.text === kept ? draft.cursor : kept.length })
+        return passed
+      }
+    }
     const { value: editing } = await $.state.get(bodyEditRef)
     if (!editing) return next(e)
     if (change.text === '' || change.origin.kind === 'clear') {

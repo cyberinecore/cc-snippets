@@ -651,6 +651,40 @@ describe('manage', () => {
     expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toBe(original)
   })
 
+  test('the saved body Claude Code puts back in the box after a save is taken out again, once', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    await $.prompt.submit({ text: 'Saved body', wait: false, origin: { kind: 'composer' } })
+    const before = w.fills.length
+    await changeOf($.prompt)({ text: 'Saved body', cursor: 10, origin: { kind: 'engine' } })
+    expect(w.fills.slice(before)).toEqual([''])
+    await changeOf($.prompt)({ text: 'Saved body', cursor: 10, origin: { kind: 'engine' } })
+    expect(w.fills).toHaveLength(before + 1)
+  })
+
+  test('text typed while a body is being saved stays when the put-back body is taken out', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    await $.prompt.submit({ text: 'Saved body', wait: false, origin: { kind: 'composer' } })
+    await changeOf($.prompt)({ text: 'typed since\nSaved body', cursor: 22, origin: { kind: 'engine' } })
+    expect(w.fills[w.fills.length - 1]).toBe('typed since')
+  })
+
+  test('an engine change that does not end in the saved body is left alone', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    await $.prompt.submit({ text: 'Saved body', wait: false, origin: { kind: 'composer' } })
+    const before = w.fills.length
+    await changeOf($.prompt)({ text: 'a dictated prompt', cursor: 17, origin: { kind: 'engine' } })
+    expect(w.fills).toHaveLength(before)
+  })
+
   test('text an undo left is the edited text that resumes body editing', async ($, on) => {
     if (!hasPromptChange($.prompt)) return
     const w = world(on)

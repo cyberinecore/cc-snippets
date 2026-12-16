@@ -2,6 +2,10 @@
 
 All notable changes to Cyberine Snippets. Versions follow `version` in `.claude-plugin/plugin.json`.
 
+## [0.2.23] - 2026-12-16
+
+- Undo (`Ctrl+_`) after you recall an older prompt while editing a snippet body now resumes the edit when it brings your edited text back, so Enter saves the body. Before, the edit stayed paused over your own text and Enter sent the body to Claude (seen on Claude Code 2.1.348, where undo restores the whole edited text).
+
 ## [0.2.22] - 2026-12-04
 
 - Editing a snippet body after opening the picker with `;;` now saves on Enter. Before, Enter was dropped with "the picker is holding your draft" and the body could not be saved on that route (seen on Claude Code 2.1.332 to 2.1.335; `/sn` was not affected). The draft you had when you typed `;;` comes back in the prompt, with its caret, after the save or after `/sn cancel`.

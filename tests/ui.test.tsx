@@ -624,6 +624,33 @@ describe('manage', () => {
     expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toMatch(/\nBody!\n$/)
   })
 
+  test('an undo that brings back the edited text resumes body editing, so Enter saves it', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    engineChange(on)
+    on('prompt.edit', async ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }))
+    await startBodyEdit($, w)
+    await editOf($.prompt)({ text: 'Body', cursor: 4, start: 4, end: 4, inputText: '!', origin: { kind: 'composer' } })
+    await changeOf($.prompt)({ text: 'an old prompt from history', cursor: 26, origin: { kind: 'history' } })
+    await changeOf($.prompt)({ text: 'Body!', cursor: 5, origin: { kind: 'undo' } })
+    const r = await $.prompt.submit({ text: 'Body!', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/saved the body of "Plan before coding"/)
+    expect(w.submits).toHaveLength(0)
+  })
+
+  test('an undo inside a recalled prompt keeps body editing paused, so Enter sends the prompt', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    const original = w.files.get(`${ROOT}/multi-line.md`)?.text
+    await changeOf($.prompt)({ text: 'an old prompt from history', cursor: 26, origin: { kind: 'history' } })
+    await changeOf($.prompt)({ text: 'an old prompt', cursor: 13, origin: { kind: 'undo' } })
+    const r = await $.prompt.submit({ text: 'an old prompt', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toBeUndefined()
+    expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toBe(original)
+  })
+
   test('text an undo left is the edited text that resumes body editing', async ($, on) => {
     if (!hasPromptChange($.prompt)) return
     const w = world(on)

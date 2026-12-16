@@ -1567,7 +1567,7 @@ export const register: Register = (on, options) => {
     if (change.text === '' || change.origin.kind === 'clear') {
       // DECISION: a clear ends a body edit after CLEAR_GRACE_MS, not at once, because the Enter that saves raises this clear before prompt.submit runs.
       $.clock.after(CLEAR_GRACE_MS, () => { void endAfterClear($, editing.path, editing.seq) })
-    } else if (change.origin.kind === 'history' && editing.paused && change.text === editing.text) {
+    } else if ((change.origin.kind === 'history' || change.origin.kind === 'undo') && editing.paused && change.text === editing.text) {
       await $.state.set(bodyEditRef, { ...editing, paused: false })
       $.ui.status(editingStatus(editing.title))
     } else if (change.origin.kind === 'history' && !editing.paused) {

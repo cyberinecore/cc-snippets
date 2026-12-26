@@ -13,10 +13,10 @@ const FIXTURES: Record<string, string> = {
   [`${ROOT}/broken.md`]: '---\ndesc: no title here\n---\nbody\n',
 }
 
-type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[]; refusal: string | null; toasts: string[]; statuses: Array<string | undefined>; store: Map<string, unknown>; failStore: boolean; isCommandRunning: boolean; dropSubmit: string | null }
+type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[]; refusal: string | null; toasts: string[]; statuses: Array<string | undefined>; store: Map<string, unknown>; failStore: boolean; isCommandRunning: boolean; dropSubmit: string | null; paints: Array<{ text?: string; decorations: unknown[] }>; toastOptions: Array<{ place?: string; key?: string }> }
 
 function world(on: On, options: { isPlaced?: boolean; env?: Record<string, string>; project?: string } = {}): World {
-  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [], refusal: null, toasts: [], statuses: [], store: new Map(), failStore: false, isCommandRunning: false, dropSubmit: null }
+  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [], refusal: null, toasts: [], statuses: [], store: new Map(), failStore: false, isCommandRunning: false, dropSubmit: null, paints: [], toastOptions: [] }
   let tick = 1
   for (const [p, text] of Object.entries(FIXTURES)) w.files.set(p, { text, mtimeMs: tick++ })
   const isDir = (p: string) => p === '/' || [...w.files.keys()].some(f => f.startsWith(`${p}/`))
@@ -78,8 +78,13 @@ function world(on: On, options: { isPlaced?: boolean; env?: Record<string, strin
   })
   on('ui.status', async ($, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('ui.log', async () => ({ value: undefined }))
-  on('ui.toast', async ($, e) => { w.toasts.push(e.text); return { value: undefined } })
+  on('ui.toast', async ($, e) => { if (e.text !== undefined) w.toasts.push(e.text); w.toastOptions.push({ place: e.place, key: e.key }); return { value: undefined } })
   on('prompt.read', async () => ({ value: { ...w.box } }))
+  on('prompt.paint', async ($, e) => {
+    const isPainted = e.text === w.box.text
+    if (isPainted) w.paints.push({ text: e.text, decorations: [...e.decorations] })
+    return { value: { isPainted, ...w.box } }
+  })
   on('prompt.fill', async ($, e) => {
     w.fills.push(e.text)
     if (w.refusal) return { isFilled: false, text: w.box.text, cursor: w.box.cursor, refusal: w.refusal as 'no_composer' | 'dialog' | 'unanswered' }
@@ -647,6 +652,26 @@ describe('manage', () => {
     expect(r.drop).toMatch(/saved the body of "Plan before coding"/)
     expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toMatch(/\nBody!\n$/)
   })
+
+  for (const kind of ['history', 'undo'] as const) {
+    test(`the save hint is painted again when ${kind} brings the edited text back, and not while the edit is paused`, async ($, on) => {
+      if (!hasPromptChange($.prompt)) return
+      const w = world(on)
+      const clock = mock.clock(on)
+      engineChange(on)
+      on('prompt.edit', async ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }))
+      await startBodyEdit($, w)
+      await editOf($.prompt)({ origin: { kind: 'composer' }, text: 'Body', cursor: 4, start: 4, end: 4, inputText: '!' })
+      w.box = { text: 'an old prompt from history', cursor: 26 }
+      await changeOf($.prompt)({ ...w.box, origin: { kind: 'history' } })
+      await clock.advance(1)
+      expect(w.paints).toEqual([])
+      w.box = { text: 'Body!', cursor: 5 }
+      await changeOf($.prompt)({ ...w.box, origin: { kind } })
+      await clock.advance(1)
+      expect(w.paints).toEqual([{ text: 'Body!', decorations: [expect.objectContaining({ start: 5, end: 5, virtualText: expect.stringMatching(/Enter saves "Plan before coding"/), dimColor: true })] }])
+    })
+  }
 
   test('an undo that brings back the edited text resumes body editing, so Enter saves it', async ($, on) => {
     if (!hasPromptChange($.prompt)) return
@@ -1227,6 +1252,7 @@ describe('insert at the caret with ;;', () => {
     await startSession($)
     await startSession($)
     expect(skips()).toEqual(['snippets: 1 snippet file(s) skipped, run /sn doctor'])
+    expect(w.toastOptions).toEqual([{ place: 'bar', key: 'skipped-files' }])
     w.files.set(`${ROOT}/broken-too.md`, { text: 'no front matter', mtimeMs: 50 })
     await startSession($)
     await startSession($)

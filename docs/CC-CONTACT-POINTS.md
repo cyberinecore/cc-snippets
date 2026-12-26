@@ -4,7 +4,7 @@ Every place where this plugin depends on Claude Code behaviour. `cc-plugin-compa
 
 | Contact point | Where in this repo | Needs CC | Breaks if Claude Code changes |
 |---|---|---|---|
-| hooks.json `modules` with one module (`./register.tsx`) | hooks/hooks.json | 2.1.300 to load; 2.1.311 tested minimum (whole plugin, since 0.2.19) | the mod stops loading |
+| hooks.json `modules` with one module (`./register.tsx`) | hooks/hooks.json | 2.1.300 to load; 2.1.333 tested minimum (whole plugin, after 0.2.24) | the mod stops loading |
 | Mod rules: literal event names (no `*` or `session.*` hook, so the new `session.load` and `session.state` events of 2.1.333 are not heard), no dynamic import, one module per plugin | hooks/register.tsx | 2.1.287 | validate refuses the mod |
 | `session.start` (reloads the library, registers /snippets and /sn via `$.command.register`, keeps an open body edit and a held `;;` draft); may run again when the plugin loads late (2.1.334) or is reloaded | hooks/register.tsx | 2.1.287 | the commands are missing; if `$.state` no longer survives a reload, a held draft or body edit is lost |
 | `command.run` matcher `{ command: 'sn' / 'snippets' }` | hooks/register.tsx | 2.1.287 | /sn and /snippets do nothing |
@@ -21,6 +21,8 @@ Every place where this plugin depends on Claude Code behaviour. `cc-plugin-compa
 | `$.ui.panes()` entries `id`, `isPlaced` | hooks/register.tsx (keepHeldDraft) | 2.1.287 in the published types | after a reload with a held draft the picker is opened a second time, or not at all |
 | Send now (`prompt.submit` with `wait: false`, a `turnId` and origin `composer`) is handled like Enter | hooks/register.tsx (prompt.submit), tests/ui.test.tsx | 2.1.287 | a body being edited is sent to Claude, or a held draft is lost |
 | `virtualText` + `dimColor` in a prompt result, always sent (no version gate since 0.2.19) | hooks/register.tsx (bodyEditHint) | 2.1.300 | the edit hint is missing or rejected |
+| `$.prompt.paint` puts the edit hint back when the text returns without a keystroke (history, undo, a plugin reload), asked for from `$.clock.after(0)`; typing still uses the `prompt.edit` result, because the draft's next change drops painted runs | hooks/register.tsx (repaintHint) | in the published types from tag v2.1.326 | the hint stays away until the next keystroke |
+| `$.ui.toast` options `place: 'bar'` and `key` | hooks/register.tsx (noteSkipped) | 2.1.333 | the skipped-files notice is refused, or two notices stack |
 | `$.ui.open` (`closeOnEscape`, `holdToasts`, `rows`), `focus`, `resolve`, `toast`, `status`, `log`, `close` | hooks/register.tsx | 2.1.287; VS Code pane 2.1.299 | pane, toasts or status line break |
 | `$.fs.stat(path, { resolve: true }).realPath` | hooks/register.tsx (realLanding) | 2.1.287 | the real-path guard fails closed and refuses Delete, Move, Pin, Save |
 | `$.fs.exists` / `list` / `read` / `write` (plain text writes; `ifVersion` and `{ base64 }` overloads exist from 2.1.333, unused) | hooks/register.tsx | 2.1.287 | snippets are not read or saved; in a background session whose folder is not trusted yet, `$.fs` follows no link out of the folder (2.1.333) |

@@ -2,7 +2,7 @@
 
 All notable changes to Cyberine Snippets. Versions follow `version` in `.claude-plugin/plugin.json`.
 
-## [Unreleased]
+## [0.2.24] - 2026-12-27
 
 - A project snippet that replaces a global one with the same slug is now only put in the prompt box, never sent, even with `mode: submit`. The picker and Details say when a snippet replaces a global one. Before, a repository you cloned could have its own text sent in place of your snippet.
 - The placeholder values you typed are remembered per snippet: a project snippet keeps its own values for each repository. Before, a project snippet with the same slug as a global one was prefilled with the values you typed for the global one.

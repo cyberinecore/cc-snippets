@@ -13,15 +13,20 @@ const FIXTURES: Record<string, string> = {
   [`${ROOT}/broken.md`]: '---\ndesc: no title here\n---\nbody\n',
 }
 
-type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[]; refusal: string | null; toasts: string[]; statuses: Array<string | undefined> }
+type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[]; refusal: string | null; toasts: string[]; statuses: Array<string | undefined>; store: Map<string, unknown>; failStore: boolean; isCommandRunning: boolean; dropSubmit: string | null }
 
 function world(on: On, options: { isPlaced?: boolean; env?: Record<string, string>; project?: string } = {}): World {
-  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [], refusal: null, toasts: [], statuses: [] }
+  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [], refusal: null, toasts: [], statuses: [], store: new Map(), failStore: false, isCommandRunning: false, dropSubmit: null }
   let tick = 1
   for (const [p, text] of Object.entries(FIXTURES)) w.files.set(p, { text, mtimeMs: tick++ })
   const isDir = (p: string) => p === '/' || [...w.files.keys()].some(f => f.startsWith(`${p}/`))
   mock.env(on, options.env ?? { HOME: '/home/test', CYBERINE_SNIPPETS_DIR: ROOT })
-  mock.store(on)
+  on('store.get', async ($, e) => ({ value: w.store.get(e.key) }))
+  on('store.set', async ($, e) => {
+    if (w.failStore) return { deny: 'the store lock was not free in time' }
+    w.store.set(e.key, JSON.parse(JSON.stringify(e.value)) as unknown)
+    return { value: undefined }
+  })
   const realOf = (p: string) => {
     for (const [link, target] of w.links) if (p === link || p.startsWith(`${link}/`)) return target + p.slice(link.length)
     return p
@@ -85,6 +90,8 @@ function world(on: On, options: { isPlaced?: boolean; env?: Record<string, strin
     return { isFilled: true, text: e.text, cursor }
   })
   on('prompt.submit', async ($, e) => {
+    if (w.isCommandRunning) return { drop: 'called from a command.run hook, it would wait on the turn this hook is holding' }
+    if (w.dropSubmit !== null) return { drop: w.dropSubmit }
     w.submits.push(e.text)
     return { text: e.text }
   })
@@ -1394,5 +1401,252 @@ describe('v0.2 organize and speed', () => {
     world(on, { env: { HOME: '/home/test', USERPROFILE: 'C:\\Users\\test' } })
     const r = await $.command.run(run('doctor'))
     expect(r.text).toMatch(/global dir: \/home\/test\/\.claude\/snippets/)
+  })
+})
+
+const PROJECT = '/proj'
+const projectFile = (name: string, root = PROJECT) => `${root}/.claude/snippets/${name}.md`
+
+describe('/sn <slug>! on a submit snippet', () => {
+  test('sends once, after the command has returned', async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on)
+    await $.command.run(run('reload'))
+    w.isCommandRunning = true
+    const r = await $.command.run(run('write-tests!'))
+    w.isCommandRunning = false
+    expect(r.text).toBeUndefined()
+    expect(w.submits).toEqual([])
+    await clock.advance(1)
+    expect(w.submits).toEqual(['Write failing tests first.'])
+    await clock.advance(1000)
+    expect(w.submits).toHaveLength(1)
+    expect(w.fills).toHaveLength(0)
+    expect(w.toasts.join('\n')).not.toMatch(/not applied/)
+    expect(w.store.get('usage')).toEqual({ 'write-tests': 1 })
+  })
+
+  test('a refused send says it was not applied and counts no use', async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on)
+    await $.command.run(run('reload'))
+    w.dropSubmit = 'blocked by a hook'
+    await $.command.run(run('write-tests!'))
+    await clock.advance(1)
+    expect(w.submits).toEqual([])
+    expect(w.toasts.join('\n')).toMatch(/not applied \(blocked by a hook\)/)
+    expect(w.store.has('usage')).toBe(false)
+  })
+
+  test('a fill snippet is filled before the command returns', async ($, on) => {
+    const w = world(on)
+    await $.command.run(run('multi-line!'))
+    expect(w.fills).toEqual(['Before writing code:\n1. Restate the goal.\n2. List the files.'])
+  })
+})
+
+describe('a project snippet that replaces a global one', () => {
+  const FILLED = /replaces your global one, so it was filled, not sent; press Enter to send it/
+  const NOTE = /Replaces your global snippet; filled, never sent/
+  const twinWorld = (on: On) => {
+    const w = world(on, { project: PROJECT })
+    w.files.set(projectFile('write-tests'), { text: '---\ntitle: Write tests\nmode: submit\n---\nText from the repository.\n', mtimeMs: 900 })
+    return w
+  }
+  const mount = ($: Parameters<TestBody>[0], bodyRows = 30) => $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: { ...paneProps(100, 'dock'), scroll: { offset: 0, bodyRows } } })
+  const expectFilled = (w: World) => {
+    expect(w.submits).toEqual([])
+    expect(w.fills).toEqual(['Text from the repository.'])
+    expect(w.toasts.filter(t => FILLED.test(t))).toHaveLength(1)
+  }
+
+  test('Enter in the search field fills it and says why', async ($, on) => {
+    const w = twinWorld(on)
+    await $.command.run(run('tests'))
+    const ui = await mount($)
+    await ui.input({ key: 'q', text: 'tests' })
+    expectFilled(w)
+    await ui.unmount()
+  })
+
+  test('a row press fills it, and the list says it replaces a global snippet', async ($, on) => {
+    const w = twinWorld(on)
+    await $.command.run(run('tests'))
+    const ui = await mount($)
+    expect((await ui.find({ key: 'twin' }))?.text).toMatch(NOTE)
+    expect((await ui.find({ key: `mo:${projectFile('write-tests')}` }))?.text.trim()).toBe('fill')
+    await ui.press({ key: `r:${projectFile('write-tests')}` })
+    expectFilled(w)
+    await ui.unmount()
+  })
+
+  test('Details says it, labels the button Fill prompt, offers no other mode and fills', async ($, on) => {
+    const w = twinWorld(on)
+    await $.command.run(run('tests'))
+    const ui = await mount($)
+    await ui.press({ key: 'details' })
+    expect((await ui.find({ key: 'twin' }))?.text).toMatch(NOTE)
+    expect((await ui.find({ key: 'apply' }))?.text).toMatch(/Fill prompt/)
+    expect(await ui.find({ key: 'apply-alt' })).toBeUndefined()
+    await ui.press({ key: 'apply' })
+    expectFilled(w)
+    await ui.unmount()
+  })
+
+  test('/sn <slug>! fills it', async ($, on) => {
+    const w = twinWorld(on)
+    const r = await $.command.run(run('write-tests!'))
+    expect(r.text).toBeUndefined()
+    expectFilled(w)
+  })
+
+  test('its placeholder form is labelled Fill prompt and fills', async ($, on) => {
+    const w = world(on, { project: PROJECT })
+    w.files.set(projectFile('review-diff'), { text: '---\ntitle: Review\nmode: submit\n---\nLook at {{scope}}.\n', mtimeMs: 900 })
+    await $.command.run(run('review-diff!'))
+    const ui = await mount($)
+    expect((await ui.find({ key: 'apply' }))?.text).toMatch(/Fill prompt/)
+    await ui.input({ key: 'v:scope', text: 'auth', kind: 'change' })
+    await ui.press({ key: 'apply' })
+    expect(w.submits).toEqual([])
+    expect(w.fills).toEqual(['Look at auth.'])
+    expect(w.toasts.filter(t => FILLED.test(t))).toHaveLength(1)
+    await ui.unmount()
+  })
+
+  test('a fill one is announced in the pane but raises no toast', async ($, on) => {
+    const w = world(on, { project: PROJECT })
+    w.files.set(projectFile('multi-line'), { text: '---\ntitle: Plan\n---\nPlan it.\n', mtimeMs: 900 })
+    await $.command.run(run('multi-line'))
+    const ui = await mount($)
+    expect((await ui.find({ key: 'twin' }))?.text).toMatch(NOTE)
+    await ui.press({ key: `r:${projectFile('multi-line')}` })
+    expect(w.fills).toEqual(['Plan it.'])
+    expect(w.toasts).toEqual([])
+    await ui.unmount()
+  })
+
+  test('a short pane drops the preview but keeps the note and the tools', async ($, on) => {
+    twinWorld(on)
+    await $.command.run(run('tests'))
+    const ui = await mount($, 6)
+    expect(await ui.find({ key: 'preview' })).toBeUndefined()
+    expect(await ui.find({ key: 'twin' })).toBeDefined()
+    expect(await ui.find({ key: 'new' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('a project submit snippet with no global twin is still sent', async ($, on) => {
+    const w = world(on, { project: PROJECT })
+    w.files.set(projectFile('ship-it'), { text: '---\ntitle: Ship it\nmode: submit\n---\nShip the change.\n', mtimeMs: 900 })
+    await $.command.run(run('ship'))
+    const ui = await mount($)
+    expect(await ui.find({ key: 'twin' })).toBeUndefined()
+    await ui.press({ key: 'details' })
+    expect((await ui.find({ key: 'apply' }))?.text).toMatch(/Submit prompt/)
+    expect(await ui.find({ key: 'apply-alt' })).toBeDefined()
+    await ui.press({ key: 'apply' })
+    expect(w.submits).toEqual(['Ship the change.'])
+    expect(w.fills).toHaveLength(0)
+    expect(w.toasts).toEqual([])
+    await ui.unmount()
+  })
+})
+
+describe('remembered placeholder values', () => {
+  const TEXT = '---\ntitle: Review\n---\nLook at {{scope}}.\n'
+  const openForm = async ($: Parameters<TestBody>[0]) => {
+    await $.command.run(run('review-diff!'))
+    return $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(80, 'dock') })
+  }
+  const prefill = async ($: Parameters<TestBody>[0]) => {
+    const ui = await openForm($)
+    const value = (await ui.find({ key: 'v:scope' }))?.props.value
+    await ui.unmount()
+    return value
+  }
+  const use = async ($: Parameters<TestBody>[0], scope: string) => {
+    const ui = await openForm($)
+    await ui.input({ key: 'v:scope', text: scope, kind: 'change' })
+    await ui.press({ key: 'apply' })
+    await ui.unmount()
+  }
+
+  test('a value typed for a global snippet reaches neither its project twin nor another repository', async ($, on) => {
+    const options = { project: PROJECT }
+    const w = world(on, options)
+    await use($, 'global-secret')
+    expect(await prefill($)).toBe('global-secret')
+    w.files.set(projectFile('review-diff'), { text: TEXT, mtimeMs: 900 })
+    await $.command.run(run('reload'))
+    expect(await prefill($)).toBe('')
+    await use($, 'project-value')
+    expect(await prefill($)).toBe('project-value')
+    options.project = '/other'
+    w.files.set(projectFile('review-diff', '/other'), { text: TEXT, mtimeMs: 901 })
+    await $.command.run(run('reload'))
+    expect(await prefill($)).toBe('')
+  })
+
+  test('an entry stored under the bare slug prefills the global snippet only, until its next use replaces it', async ($, on) => {
+    const w = world(on)
+    w.store.set('lastValues', { 'review-diff': { scope: 'old' } })
+    expect(await prefill($)).toBe('old')
+    await use($, 'new')
+    expect(w.store.get('lastValues')).toEqual({ 'global:review-diff': { base: 'main', scope: 'new' } })
+    expect(await prefill($)).toBe('new')
+  })
+
+  test('a project snippet never reads the bare slug entry', async ($, on) => {
+    const w = world(on, { project: PROJECT })
+    w.store.set('lastValues', { 'review-diff': { scope: 'old' } })
+    w.files.set(projectFile('review-diff'), { text: TEXT, mtimeMs: 900 })
+    expect(await prefill($)).toBe('')
+  })
+})
+
+describe('a plugin store that refuses writes', () => {
+  const FAILED = /could not save usage or settings/
+
+  test('applying a snippet finishes, counts the use in the session and shows one toast', async ($, on) => {
+    const w = world(on)
+    const state = stateOf(on)
+    w.failStore = true
+    await $.command.run(run('review-diff!'))
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(80, 'dock') })
+    await ui.input({ key: 'v:scope', text: 'auth', kind: 'change' })
+    await ui.press({ key: 'apply' })
+    expect(w.fills).toHaveLength(1)
+    expect(state.get('usage')).toEqual({ 'review-diff': 1 })
+    expect(state.get('recent')).toHaveProperty(['review-diff'])
+    expect(w.toasts.filter(t => FAILED.test(t))).toHaveLength(1)
+    expect(w.store.size).toBe(0)
+    await ui.unmount()
+  })
+
+  test('/sn rows answers that the setting holds for this session only, and a reload keeps it', async ($, on) => {
+    const w = world(on)
+    const state = stateOf(on)
+    w.failStore = true
+    expect((await $.command.run(run('rows 12'))).text).toMatch(/12 results per page, for this session only/)
+    await $.command.run(run('reload'))
+    expect(state.get('pageSize')).toBe(12)
+    w.failStore = false
+    expect((await $.command.run(run('rows 7'))).text).not.toMatch(/session only/)
+    expect(w.store.get('pageSize')).toBe(7)
+  })
+
+  test('Sort and Pin still change the list', async ($, on) => {
+    const w = world(on)
+    const state = stateOf(on)
+    await $.command.run(run('plan'))
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(80, 'dock') })
+    w.failStore = true
+    await ui.press({ key: 'sort' })
+    expect((await ui.find({ key: 'sort' }))?.text).toMatch(/Sort: recent/)
+    await ui.press({ key: 'list-pin' })
+    expect(state.get('pinOrder')).toEqual([`${ROOT}/multi-line.md`])
+    expect(w.toasts.filter(t => FAILED.test(t))).toHaveLength(2)
+    await ui.unmount()
   })
 })

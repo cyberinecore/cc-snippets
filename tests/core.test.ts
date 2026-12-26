@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Snippet } from '../types'
-import { cleanFolder, folderOf, isUnder, joinPath, mergeSources, parseFrontmatter, parseSnippet, serializeSnippet, slugFromPath, slugify, titleFromDraft, trashSlug } from '../src/model'
+import { cleanFolder, effectiveMode, folderOf, isUnder, joinPath, mergeSources, parseFrontmatter, parseSnippet, recallValues, rememberValues, replacesGlobal, serializeSnippet, slugFromPath, slugify, titleFromDraft, trashSlug } from '../src/model'
 import { clockValues, placeholdersOf, renderBody } from '../src/placeholders'
 import { rank, reorderPinned } from '../src/search'
 import { cellWidth, fillRefusalNote, fit, padStartCells, plainLine, rowColumns, textRows, wrappedRows } from '../src/look'
@@ -356,5 +356,48 @@ describe('fill refusal notes', () => {
 
   test('an absent cause, as a hook refusal arrives, keeps the refusing arm', () => {
     expect(fillRefusalNote(undefined, 'body')).toBe('snippets: the body was not inserted (the prompt box did not take it)')
+  })
+})
+
+describe('project snippets with a global twin', () => {
+  const global = snip({ slug: 'a', mode: 'submit' })
+  const twin = snip({ slug: 'a', mode: 'submit', source: 'project', path: '/p/a.md' })
+  const alone = snip({ slug: 'b', mode: 'submit', source: 'project', path: '/p/b.md' })
+  const all = [global, twin, alone]
+
+  test('only the project snippet of a shared slug replaces a global one', async () => {
+    expect(all.map(s => replacesGlobal(s, all))).toEqual([false, true, false])
+  })
+
+  test('it is never submitted, whatever mode is asked for; the others keep the mode asked for', async () => {
+    expect(effectiveMode(twin, all, 'submit')).toBe('fill')
+    expect(effectiveMode(twin, all, 'fill')).toBe('fill')
+    expect(effectiveMode(alone, all, 'submit')).toBe('submit')
+    expect(effectiveMode(global, all, 'submit')).toBe('submit')
+    expect(effectiveMode(global, all, 'fill')).toBe('fill')
+  })
+})
+
+describe('remembered values', () => {
+  const global = { source: 'global', slug: 'a' } as const
+  const project = { source: 'project', slug: 'a' } as const
+
+  test('global, project and other-repository values stay apart', async () => {
+    const kept = rememberValues(rememberValues({}, global, '/p', { x: 'g' }), project, '/p', { x: 'p' })
+    expect(recallValues(kept, global, '/q')).toEqual({ x: 'g' })
+    expect(recallValues(kept, project, '/p')).toEqual({ x: 'p' })
+    expect(recallValues(kept, project, '/q')).toEqual({})
+  })
+
+  test('a bare slug entry serves the global snippet only, and its next write removes it', async () => {
+    const old = { a: { x: 'old' }, b: { x: 'other' } }
+    expect(recallValues(old, global, null)).toEqual({ x: 'old' })
+    expect(recallValues(old, project, '/p')).toEqual({})
+    expect(rememberValues(old, project, '/p', { x: 'p' })).toHaveProperty(['a'], { x: 'old' })
+    expect(rememberValues(old, global, null, { x: 'new' })).toEqual({ b: { x: 'other' }, 'global:a': { x: 'new' } })
+  })
+
+  test('a slug named like an Object member reads nothing inherited', async () => {
+    expect(recallValues({}, { source: 'global', slug: 'constructor' }, null)).toEqual({})
   })
 })

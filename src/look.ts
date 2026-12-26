@@ -156,6 +156,12 @@ export function modeLabel(mode: SnippetMode): string {
   return mode === 'fill' ? 'Fill prompt' : 'Submit prompt'
 }
 
+export const TWIN_NOTE = 'Replaces your global snippet; filled, never sent'
+
+export function twinFillNote(slug: string): string {
+  return `snippets: the project snippet "${slug}" replaces your global one, so it was filled, not sent; press Enter to send it`
+}
+
 export const FORM_TITLE: Readonly<Record<FormOp, string>> = { new: 'New snippet', edit: 'Edit info', duplicate: 'Duplicate snippet' }
 
 export const FIELDS = ['f:title', 'f:slug', 'f:desc', 'f:tags', 'f:body'] as const

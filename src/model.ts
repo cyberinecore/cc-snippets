@@ -173,6 +173,14 @@ export function mergeSources(globals: Snippet[], projects: Snippet[]): Merged {
   return { snippets, all: [...globals, ...projects], duplicates }
 }
 
+export function replacesGlobal(s: Snippet, all: readonly Snippet[]): boolean {
+  return s.source === 'project' && all.some(x => x.source === 'global' && x.slug === s.slug)
+}
+
+export function effectiveMode(s: Snippet, all: readonly Snippet[], wanted: SnippetMode): SnippetMode {
+  return replacesGlobal(s, all) ? 'fill' : wanted
+}
+
 export function slugify(title: string): string {
   return title
     .normalize('NFKD')
@@ -221,6 +229,24 @@ export function applyDraftPatch(base: Draft, patch: Partial<Draft>, retitle: str
 
 export function valueOf(values: Readonly<Record<string, string>>, name: string): string {
   return Object.hasOwn(values, name) ? (values[name] ?? '') : ''
+}
+
+export type RememberedValues = Record<string, Record<string, string>>
+
+export function valuesKey(s: Pick<Snippet, 'source' | 'slug'>, projectRoot: string | null): string {
+  return s.source === 'project' ? `project:${projectRoot ?? ''}:${s.slug}` : `global:${s.slug}`
+}
+
+export function recallValues(all: Readonly<RememberedValues>, s: Pick<Snippet, 'source' | 'slug'>, projectRoot: string | null): Record<string, string> {
+  const key = valuesKey(s, projectRoot)
+  if (Object.hasOwn(all, key)) return all[key] ?? {}
+  return s.source === 'global' && Object.hasOwn(all, s.slug) ? (all[s.slug] ?? {}) : {}
+}
+
+export function rememberValues(all: Readonly<RememberedValues>, s: Pick<Snippet, 'source' | 'slug'>, projectRoot: string | null, values: Record<string, string>): RememberedValues {
+  const next: RememberedValues = { ...all, [valuesKey(s, projectRoot)]: values }
+  if (s.source === 'global') delete next[s.slug]
+  return next
 }
 
 const FOLDER_PART = /^[A-Za-z0-9][A-Za-z0-9._-]*$/

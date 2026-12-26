@@ -33,7 +33,7 @@ claude --plugin-dir /path/to/cc-snippets
 ## Snippet files
 
 - Global: `~/.claude/snippets/**/*.md`, where `~` is `HOME`, or `USERPROFILE` when `HOME` is unset (native Windows). To use another folder, set Snippet folder (`snippets_dir`) in `/config`; a leading `~` there means your home folder. The `CYBERINE_SNIPPETS_DIR` environment variable still works and applies when Snippet folder is empty.
-- Project: `<repo root>/.claude/snippets/**/*.md`. A project snippet replaces a global one with the same slug.
+- Project: `<repo root>/.claude/snippets/**/*.md`. A project snippet replaces a global one with the same slug. Such a snippet is never sent for you, even with `mode: submit`: it lands in the prompt box, so a repository you cloned cannot have its own text sent in place of yours. The picker and Details say when a snippet replaces a global one.
 - Files and folders whose names start with a dot are ignored, which is where `.trash` lives. Subfolders are read up to 6 levels deep, and at most 2000 files are read from each snippet folder.
 - If you keep `~/.claude` in a public dotfiles repository, your global snippets are published with it. Point Snippet folder at a folder outside that repository if a snippet holds anything private.
 
@@ -53,7 +53,7 @@ Review the diff against {{base:main}} and report only merge blockers for {{scope
 | `slug` | no | Defaults to the file name without `.md`; usage counts, search and `/sn <slug>!` use it |
 | `desc` | no | One line shown in Details and above the preview |
 | `tags` | no | `[a, b]` or a block list; searchable and filterable |
-| `mode` | no | `fill` (default) puts the text in the prompt box; `submit` sends it to Claude at once |
+| `mode` | no | `fill` (default) puts the text in the prompt box; `submit` sends it to Claude at once, except a project snippet that replaces a global one, which is only filled |
 | `pin` | no | `true` puts the snippet first in the list, after the search score; pinned snippets keep the order you give them with `k` and `j` |
 
 Placeholders in the body:
@@ -75,15 +75,15 @@ Below the search field come the results, one line each: the title, its mode, its
 
 Down or Tab moves from the search field to the results, so the most used snippet is one key away, and on through the tools row. Enter on a result applies it, and Enter in the search field applies the top hit. Once the focus has left the search field, `1` to `9` apply the first nine rows, `o` opens the details of the focused result, `d` deletes it, `p` pins or unpins it, and on a pinned result `k` moves it up and `j` down among the pinned ones you can see; while the search field has the focus, these keys are typed into the search.
 
-A `fill` snippet lands in the prompt box and the pane closes; a second Enter then sends it to Claude as with anything you type, so review it first. A `submit` snippet is sent at once.
+A `fill` snippet lands in the prompt box and the pane closes; a second Enter then sends it to Claude as with anything you type, so review it first. A `submit` snippet is sent at once. A project snippet that replaces a global one is the exception: it is filled, its row shows `fill`, a line under the results says what it replaces, and a notice after the fill tells you to press Enter to send it.
 
-When you know the slug, `/sn <slug>!` skips the picker: the snippet is applied at once, a snippet with placeholders opens its form, and an unknown slug opens the picker filtered by that text.
+When you know the slug, `/sn <slug>!` skips the picker: the snippet is applied at once (a `submit` one is sent as soon as the command has finished), a snippet with placeholders opens its form, and an unknown slug opens the picker filtered by that text.
 
 A page shows 10 results by default; `/sn rows <n>` sets it from 3 to 30 and the choice is remembered, and the pane asks Claude Code for enough rows to fit that page. Esc closes the pane on every screen. When the pane is short, the preview is dropped first. When Claude Code gives the pane fewer rows than it asks for, which happens above the prompt on a short screen, the page shrinks until the whole picker fits, so the arrows keep moving between results and tools; if even that is too tall, the counts line is dropped and the page buttons join the tools row. Details of a long snippet show as much of the body as fits and say how many lines are hidden, with the actions always visible.
 
 ### Fill placeholders
 
-A snippet with `{{name}}` or `{{name:default}}` asks for the values first. Enter moves to the next field; the last Enter applies. The next time you use that snippet, the form starts from the values you typed last.
+A snippet with `{{name}}` or `{{name:default}}` asks for the values first. Enter moves to the next field; the last Enter applies. The next time you use that snippet, the form starts from the values you typed last. Values are remembered per snippet: a project snippet keeps its own for each repository and never sees those you typed for a global snippet with the same slug, and they do not follow a move or a changed slug.
 
 ![The placeholder form](assets/screenshot-placeholder-form.png)
 
@@ -107,7 +107,7 @@ New (or `/sn new`) opens the form; the slug follows the title until you edit it.
 
 ![Creating a snippet](assets/screenshot-new.png)
 
-Details shows the whole snippet. Enter applies it in its own mode; the other actions have a letter key: `a` applies it in the other mode (fill a `submit` snippet, or submit a `fill` one), `e` edits the body in the prompt box, `i` edits title, slug, description, tags and mode, `u` duplicates, `m` moves, `p` pins or unpins (writes or removes `pin: true` in the file), `d` deletes, `b` goes back to the list with the focus on that snippet's row.
+Details shows the whole snippet. Enter applies it in its own mode; the other actions have a letter key: `a` applies it in the other mode (fill a `submit` snippet, or submit a `fill` one; not offered for a project snippet that replaces a global one), `e` edits the body in the prompt box, `i` edits title, slug, description, tags and mode, `u` duplicates, `m` moves, `p` pins or unpins (writes or removes `pin: true` in the file), `d` deletes, `b` goes back to the list with the focus on that snippet's row.
 
 ![The details screen](assets/screenshot-details.png)
 
@@ -149,7 +149,7 @@ The picker keeps the snippets it loaded. When you open it, it compares the file 
 
 - Files it reads: the Markdown files in the snippet folders (`~/.claude/snippets`, or the folder set in `/config` or in `CYBERINE_SNIPPETS_DIR`, and `<repo root>/.claude/snippets`), and the files in their `.trash` folders when you open `/sn trash`. It reads the `HOME`, `USERPROFILE` and `CYBERINE_SNIPPETS_DIR` environment variables only to find the global folder. It reads no other file.
 - Settings it reads (`config.list`): only its own Snippet folder (`snippets_dir`), to find the global folder. It changes no setting.
-- What it puts in a prompt it submits (`prompt.submit`): only the text of a snippet you picked whose `mode` is `submit`, with the placeholder values you typed, after you chose it. It never adds the content of any other file, the conversation or your draft.
+- What it puts in a prompt it submits (`prompt.submit`): only the text of a snippet you picked whose `mode` is `submit`, or that you chose to submit in Details, with the placeholder values you typed, after you chose it. A project snippet that replaces a global one is never submitted. It never adds the content of any other file, the conversation or your draft.
 - The prompt box (`prompt.read`, `prompt.fill`): it reads the draft only to insert a snippet at your caret, to hold the draft while the `;;` picker is open, and to save a draft or an edited body as a snippet file. The draft goes back into the prompt box or into that snippet file, nowhere else. While a body edit or a held draft is active, Enter in the prompt box saves or is held back instead of sending. It never reads the conversation transcript, Claude's memory or chat history.
 - Files it writes (`fs.write`): only snippet `.md` files inside the snippet folders above: a snippet you create, edit, pin, move or restore, and the copy of a deleted or renamed snippet in the `.trash` folder of its snippet folder. Every write and removal is checked to stay inside those folders; it never writes build, start-up, settings or instruction files.
 - Programs it runs (`process.run`): one program, `rm -f -- <file>`, with a fixed program name and no shell. It runs only after the snippet's text was copied to its new place (the `.trash` folder, the folder you moved it to, or back out of `.trash`), to remove the file it was copied from when you delete, rename, move or restore a snippet; the path is always a snippet file inside the snippet folders. Claude Code's file API has no delete, which is why it is needed. It sends nothing anywhere.
@@ -162,7 +162,7 @@ The picker keeps the snippets it loaded. When you open it, it compares the file 
   - `prompt.edit`: notices `;;` in the prompt box, and redirects the first keystroke after a fill to the `{{cursor}}` mark. While a body is edited, it remembers the edited text in the session only, to know when you come back to it after recalling a history entry, and it adds the dim save hint drawn after the text, which never enters the text. Every other edit passes through unchanged.
   - `prompt.change`: when the box changes without a typed edit, it drops a pending `{{cursor}}` redirect, a clear or an emptied box stops a body edit without saving, a recalled history entry pauses it, and getting the edited text back resumes it. Right after a body is saved, it takes that body out of the box once when Claude Code puts it back. The plugin hooks no other prompt event.
   - `prompt.submit`: only while you are editing a snippet body, or while the picker holds a `;;` draft, Enter in the prompt box saves the body or is held back instead of sending; every other prompt passes through unchanged. If the save itself fails with an error, the hook still holds the text back instead of letting Claude Code send it.
-- What it stores, in the plugin's own Claude Code store: a per-slug usage count and time of last use, to order results; the sort choice; the results per page; the order of pinned snippets, by file path; and the placeholder values you last typed per snippet, to prefill the form. Placeholder values are whatever you typed, so keep secrets out of placeholders.
+- What it stores, in the plugin's own Claude Code store: a per-slug usage count and time of last use, to order results; the sort choice; the results per page; the order of pinned snippets, by file path; and the placeholder values you last typed per snippet, to prefill the form, kept apart for global snippets and for the project snippets of each repository (by the path of its snippet folder). When Claude Code cannot write the store, the action still finishes and a notice says so. Placeholder values are whatever you typed, so keep secrets out of placeholders.
 - What it sends off the machine: nothing of its own. It has no network code. A snippet you fill into the prompt box, or a `submit` snippet you pick, becomes a prompt that Claude Code sends to the model like any prompt you type. See `PRIVACY.md`.
 - Overwrites: every save, move and restore checks that the target file does not exist yet, and that the target and its folders land inside the snippet folders once symbolic links are followed; `/sn trash` reads only `.trash` files that land inside them too. See `SECURITY.md` for the limit of these checks. Claude Code's file API has no exclusive create, so two sessions saving the same new slug in the same instant can still overwrite one another.
 

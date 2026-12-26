@@ -2,8 +2,9 @@ import type { EngineInterface, PluginOptions, PromptDecoration, Register, Render
 import type { Draft, Filter, FormOp, InlineCap, Library, LoadError, MoveTarget, Snippet, SnippetMode, SnippetSource, SortBy, TrashItem, Usage, View } from '../types'
 import { insertAt, redirectEdit } from '../src/caret'
 import type { Layout, Placement } from '../src/look'
-import { BULLET, DOCK_CHROME, FIELDS, fillRefusalNote, INLINE_CHROME, PAGE_SIZE, PIN_MARK, FORM_TITLE, LOOK, fit, layoutFor, pageSizeOf, metaLine, modeLabel, otherMode, plainLine, previewOf, rowColumns, shortDesc, sourceLetter, padStartCells, textRows, wrappedRows } from '../src/look'
-import { applyDraftPatch, cleanFolder, folderOf, isUnder, joinPath, valueOf, mergeSources, parseSnippet, serializeSnippet, shortSlug, slugFromPath, slugify, titleFromDraft, trashSlug } from '../src/model'
+import { BULLET, DOCK_CHROME, FIELDS, fillRefusalNote, INLINE_CHROME, PAGE_SIZE, PIN_MARK, FORM_TITLE, LOOK, fit, layoutFor, pageSizeOf, metaLine, modeLabel, otherMode, plainLine, previewOf, rowColumns, shortDesc, sourceLetter, padStartCells, textRows, TWIN_NOTE, twinFillNote, wrappedRows } from '../src/look'
+import { applyDraftPatch, cleanFolder, effectiveMode, folderOf, isUnder, joinPath, valueOf, mergeSources, parseSnippet, recallValues, rememberValues, replacesGlobal, serializeSnippet, shortSlug, slugFromPath, slugify, titleFromDraft, trashSlug } from '../src/model'
+import type { RememberedValues } from '../src/model'
 import { clockValues, placeholdersOf, renderBody } from '../src/placeholders'
 import { rank, reorderPinned } from '../src/search'
 
@@ -54,6 +55,7 @@ const SNIPPETS_DIR_KEY = 'cyberine-snippets.snippets_dir'
 
 const PLUGIN_NAME = 'cyberine-snippets'
 const CLEAR_GRACE_MS = 250
+const STORE_FAILED_NOTE = 'snippets: could not save usage or settings to disk; they may be lost after this session'
 const NARROW_TRIGGER_NOTE = 'snippets: ;; needs a terminal 110+ columns wide; your draft is back. Type /sn to open the picker at this width.'
 
 type PromptChangeLike = { text: string; cursor: number; origin: { kind: string; name?: string } }
@@ -93,6 +95,7 @@ let isShellPrompt = false
 let savedEcho: { body: string; draft?: { text: string; cursor: number } } | null = null
 let refocus: { key: string; n: number } | null = null
 let pinMoves: Promise<void> = Promise.resolve()
+const unsaved = new Map<string, unknown>()
 
 type Drawn = { node: RenderElement; rows: number | null }
 
@@ -291,27 +294,47 @@ async function readNumbers($: EngineInterface, key: string): Promise<Usage> {
   return out
 }
 
+async function saveStored($: EngineInterface, entries: ReadonlyArray<readonly [key: string, value: unknown]>): Promise<boolean> {
+  let isSaved = true
+  for (const [key, value] of entries) {
+    try {
+      await $.store.set(key, value)
+      unsaved.delete(key)
+    } catch (err: unknown) {
+      isSaved = false
+      unsaved.set(key, value)
+      $.ui.log('store: could not write ' + key + ': ' + String(err), { to: 'debug' })
+    }
+  }
+  if (!isSaved) $.ui.toast(STORE_FAILED_NOTE)
+  return isSaved
+}
+
+async function readSetting($: EngineInterface, key: string): Promise<unknown> {
+  return unsaved.has(key) ? unsaved.get(key) : $.store.get(key).catch(() => undefined)
+}
+
 async function readUsage($: EngineInterface): Promise<Usage> {
   return readNumbers($, USAGE_KEY)
 }
 
 async function readSort($: EngineInterface): Promise<SortBy> {
-  const raw = await $.store.get(SORT_KEY).catch(() => undefined)
+  const raw = await readSetting($, SORT_KEY)
   return raw === 'recent' ? 'recent' : 'used'
 }
 
 async function readPageSize($: EngineInterface): Promise<number> {
-  return pageSizeOf(await $.store.get(PAGE_SIZE_KEY).catch(() => undefined))
+  return pageSizeOf(await readSetting($, PAGE_SIZE_KEY))
 }
 
 async function readPinOrder($: EngineInterface): Promise<string[]> {
-  const raw = await $.store.get(PIN_ORDER_KEY).catch(() => undefined)
+  const raw = await readSetting($, PIN_ORDER_KEY)
   return Array.isArray(raw) ? raw.filter((p): p is string => typeof p === 'string') : []
 }
 
 async function writePinOrder($: EngineInterface, order: readonly string[]): Promise<void> {
   const next = [...new Set(order)]
-  await $.store.set(PIN_ORDER_KEY, next)
+  await saveStored($, [[PIN_ORDER_KEY, next]])
   await $.state.set(pinOrderRef, next)
 }
 
@@ -324,15 +347,15 @@ async function paneRows($: EngineInterface): Promise<number> {
   return ((await $.state.get(pageSizeRef)).value ?? PAGE_SIZE.fallback) + DOCK_CHROME
 }
 
-async function readLastValues($: EngineInterface): Promise<Record<string, Record<string, string>>> {
+async function readLastValues($: EngineInterface): Promise<RememberedValues> {
   const raw = await $.store.get(VALUES_KEY).catch(() => undefined)
-  const out: Record<string, Record<string, string>> = {}
+  const out: RememberedValues = {}
   if (!raw || typeof raw !== 'object') return out
-  for (const [slug, vals] of Object.entries(raw)) {
+  for (const [key, vals] of Object.entries(raw)) {
     if (!vals || typeof vals !== 'object') continue
     const clean: Record<string, string> = {}
     for (const [k, v] of Object.entries(vals)) if (typeof v === 'string') clean[k] = v
-    out[slug] = clean
+    out[key] = clean
   }
   return out
 }
@@ -430,7 +453,10 @@ async function applySnippet($: EngineInterface, s: Snippet, values: Record<strin
   return { kind: 'filled', text: filled.text, caret: filled.cursor, pendingCaret }
 }
 
-async function applyNow($: EngineInterface, s: Snippet, values: Record<string, string>, mode: SnippetMode): Promise<void> {
+async function applyNow($: EngineInterface, s: Snippet, values: Record<string, string>, wanted: SnippetMode): Promise<void> {
+  const library = await getLibrary($)
+  const mode = effectiveMode(s, library?.all ?? [], wanted)
+  const isFillInstead = mode !== wanted && !(await $.state.get(heldRef)).value
   let outcome = await applySnippet($, s, values, mode)
   if (outcome.kind === 'refused' && outcome.reason === 'dialog') {
     const { value: held } = await $.state.get(heldRef)
@@ -447,22 +473,21 @@ async function applyNow($: EngineInterface, s: Snippet, values: Record<string, s
   if (outcome.kind === 'filled' && outcome.pendingCaret !== null) {
     await $.state.set(pendingCursorRef, { text: outcome.text, cursor: outcome.pendingCaret, at: outcome.caret })
   }
+  if (outcome.kind === 'filled' && isFillInstead) $.ui.toast(twinFillNote(s.slug))
   const usage = await readUsage($)
   usage[s.slug] = (usage[s.slug] ?? 0) + 1
-  await $.store.set(USAGE_KEY, usage)
   await $.state.set(usageRef, usage)
   const recent = await readNumbers($, RECENT_KEY)
   recent[s.slug] = Date.now()
-  await $.store.set(RECENT_KEY, recent)
   await $.state.set(recentRef, recent)
+  const entries: Array<[string, unknown]> = [[USAGE_KEY, usage], [RECENT_KEY, recent]]
   const names = placeholdersOf(s.body).map(p => p.name)
   if (names.length > 0) {
-    const remembered = await readLastValues($)
     const kept: Record<string, string> = {}
     for (const name of names) kept[name] = valueOf(values, name)
-    remembered[s.slug] = kept
-    await $.store.set(VALUES_KEY, remembered)
+    entries.push([VALUES_KEY, rememberValues(await readLastValues($), s, library?.roots.project ?? null, kept)])
   }
+  await saveStored($, entries)
 }
 
 async function choose($: EngineInterface, path: string, mode?: SnippetMode): Promise<void> {
@@ -471,7 +496,7 @@ async function choose($: EngineInterface, path: string, mode?: SnippetMode): Pro
   const names = placeholdersOf(s.body)
   if (names.length > 0) {
     const values: Record<string, string> = Object.create(null) as Record<string, string>
-    const last = (await readLastValues($))[s.slug] ?? {}
+    const last = recallValues(await readLastValues($), s, (await getLibrary($))?.roots.project ?? null)
     for (const p of names) values[p.name] = valueOf(last, p.name) || p.default
     await $.state.set(valuesRef, { ...values })
     await go($, { screen: 'fill', path, mode: mode ?? s.mode })
@@ -817,6 +842,7 @@ async function renderList($: EngineInterface, e: PaneEvent, limit: number | null
   const { value: stale } = await $.state.get(staleRef)
   const notice = (await $.state.get(noticeRef)).value ?? ''
   const all = library?.snippets ?? []
+  const everySnippet = library?.all ?? []
   const placement: Placement = e.props.placement === 'inline' ? 'inline' : 'dock'
   const cols = Math.max(20, e.props.bodyColumns - 1)
   const matches = (q: string, f: Filter, order: readonly string[] = pinOrder) => rank(all.filter(s => (f.source === 'all' || s.source === f.source) && (!f.tag || s.tags.includes(f.tag))), q, usage, { recent, by: sortBy, pinOrder: order })
@@ -833,8 +859,9 @@ async function renderList($: EngineInterface, e: PaneEvent, limit: number | null
   const draftRows = held && held.text.trim() ? 2 : 0
   const topRows = (stale ? 1 : 0) + draftRows + 1
   const toolsWrap = wrappedRows(toolLabels(hits[0], hits.some(s => s.pinned)), cols, TOOLS_GAP) - 1
-  const extraRows = draftRows + (stale ? 1 : 0) + toolsWrap + 1
-  const budget = placement === 'dock' ? e.props.scroll.bodyRows : Math.min(pageSize + INLINE_CHROME, limit ?? Infinity)
+  const twinRows = hits.some(s => replacesGlobal(s, everySnippet)) ? 1 : 0
+  const extraRows = draftRows + (stale ? 1 : 0) + toolsWrap + twinRows + 1
+  const budget = placement === 'dock' ? e.props.scroll.bodyRows : Math.min(pageSize + INLINE_CHROME + twinRows, limit ?? Infinity)
   const planFor = (layout: Layout, compact: boolean) => {
     const size = layout.rows
     const pages = Math.max(1, Math.ceil(hits.length / size))
@@ -846,19 +873,20 @@ async function renderList($: EngineInterface, e: PaneEvent, limit: number | null
       : layout.previewLines === 1
         ? [plainLine(shortDesc(focusedHit))].filter(l => l.trim() !== '')
         : previewOf(focusedHit, layout.previewLines).filter(l => l.trim() !== '')
+    const isTwin = focusedHit !== undefined && replacesGlobal(focusedHit, everySnippet)
     const pager = compact && pages > 1 ? pagerLabels(pages, current) : []
     const toolRows = wrappedRows([...pager, ...toolLabels(focusedHit, Boolean(focusedHit?.pinned))], cols, TOOLS_GAP)
     const previewRows = previewText.length > 0 ? 1 + (focusedHit?.desc && layout.showDesc ? 1 : 0) + previewText.length : 0
-    const rows = topRows + (layout.hasMargins ? 2 : 0) + (shown.length || 2) + (!compact && pages > 1 ? 1 : 0) + previewRows + toolRows + (compact ? 0 : 1)
-    return { layout, compact, size, pages, current, shown, focusedHit, previewText, rows }
+    const rows = topRows + (layout.hasMargins ? 2 : 0) + (shown.length || 2) + (!compact && pages > 1 ? 1 : 0) + (isTwin ? 1 : 0) + previewRows + toolRows + (compact ? 0 : 1)
+    return { layout, compact, size, pages, current, shown, focusedHit, isTwin, previewText, rows }
   }
   let plan = planFor(layoutFor(placement, budget, extraRows, pageSize), false)
   if (limit !== null && plan.rows > limit) {
     const worstTools = wrappedRows([...pagerLabels(99, 1), ...toolLabels(hits[0], hits.some(s => s.pinned))], cols, TOOLS_GAP)
-    const rows = Math.max(1, Math.min(pageSize, limit - topRows - worstTools))
+    const rows = Math.max(1, Math.min(pageSize, limit - topRows - twinRows - worstTools))
     plan = planFor({ rows, previewLines: 0, showDesc: false, hasMargins: false }, true)
   }
-  const { layout, compact, size, pages, current, shown, focusedHit, previewText } = plan
+  const { layout, compact, size, pages, current, shown, focusedHit, isTwin, previewText } = plan
   const col = rowColumns(cols, shown.map(s => s.slug))
   const errors = library?.errors.length ?? 0
   const hasProject = Boolean(library?.roots.project)
@@ -922,7 +950,7 @@ async function renderList($: EngineInterface, e: PaneEvent, limit: number | null
   const toggleSort = () => {
     void (async () => {
       const next: SortBy = sortBy === 'used' ? 'recent' : 'used'
-      await $.store.set(SORT_KEY, next)
+      await saveStored($, [[SORT_KEY, next]])
       await $.state.set(sortRef, next)
       await $.state.set(pageRef, 0)
       await $.state.set(focusedRef, null)
@@ -987,7 +1015,7 @@ async function renderList($: EngineInterface, e: PaneEvent, limit: number | null
             <Box key={`t-${s.path}`} flexGrow={1}>
               {i < HOTKEY_ROWS ? <Button key={rowKey(s.path)} plain hotkey={String((i + 1) % 10)} onPress={() => { void choose($, s.path) }}>{fit(s.title, col.title - 1)}</Button> : <Button key={rowKey(s.path)} plain onPress={() => { void choose($, s.path) }}>{BULLET + fit(s.title, col.title)}</Button>}
             </Box>
-            {col.showMode ? <Text key={`mo:${s.path}`} {...LOOK.meta}>{s.mode.padEnd(6)}</Text> : null}
+            {col.showMode ? <Text key={`mo:${s.path}`} {...LOOK.meta}>{effectiveMode(s, everySnippet, s.mode).padEnd(6)}</Text> : null}
             <Text key={`sl:${s.path}`} {...LOOK.accent}>{padStartCells(fit(s.slug, col.slug), col.slug)}</Text>
             <Text key={`b:${s.path}`} {...LOOK.badge}>{sourceLetter(s) + (s.pinned ? PIN_MARK : ' ')}</Text>
           </Box>
@@ -1000,6 +1028,7 @@ async function renderList($: EngineInterface, e: PaneEvent, limit: number | null
           {current < pages - 1 ? <Button plain key={liveKey('next')} onPress={turn(1)}>[ Next ]</Button> : null}
         </Box>
       ) : null}
+      {isTwin ? <Text key="twin" {...LOOK.badge} wrap="truncate-end">{TWIN_NOTE}</Text> : null}
       {previewText.length > 0 ? (
         <Box key="preview" flexDirection="column">
           <Text key="rule" {...LOOK.rule}>{'\u2500'.repeat(Math.max(8, cols))}</Text>
@@ -1053,13 +1082,16 @@ async function renderDetail($: EngineInterface, e: PaneEvent, path: string, limi
   const metaText = metaLine(s) + (s.pinned ? ' | pinned' : '') + (s.tags.length ? ' | ' + s.tags.join(', ') : '')
   const varsText = names.length > 0 ? 'Placeholders: ' + names.map(p => (p.default ? p.name + '=' + p.default : p.name)).join(', ') : ''
   const bodyLines = s.body.split('\n')
-  const useLabels = [`[ ${modeLabel(s.mode)} ]`, `a: ${modeLabel(otherMode(s.mode))} instead`]
+  const everySnippet = lib?.all ?? []
+  const isTwin = replacesGlobal(s, everySnippet)
+  const mode = effectiveMode(s, everySnippet, s.mode)
+  const useLabels = [`[ ${modeLabel(mode)} ]`, ...(isTwin ? [] : [`a: ${modeLabel(otherMode(mode))} instead`])]
   const manageLabels = ['e: Edit body in prompt', 'i: Edit info', 'u: Duplicate', 'm: Move', s.pinned ? 'p: Unpin' : 'p: Pin', 'd: Delete', 'b: Back']
   const actionRows = wrappedRows(useLabels, cols, 2) + wrappedRows(manageLabels, cols, 2)
-  const fullRows = textRows(s.title, cols) + (s.desc ? textRows(s.desc, cols) : 0) + 2 + (varsText ? textRows(varsText, cols) : 0) + 2 + textRows(s.body, cols) + actionRows + (error ? textRows(error, cols) : 0)
+  const fullRows = textRows(s.title, cols) + (s.desc ? textRows(s.desc, cols) : 0) + 2 + (isTwin ? 1 : 0) + (varsText ? textRows(varsText, cols) : 0) + 2 + textRows(s.body, cols) + actionRows + (error ? textRows(error, cols) : 0)
   const tight = limit !== null && fullRows > limit
   const show = { title: true, desc: Boolean(s.desc), meta: true, path: true, vars: Boolean(varsText), margins: true }
-  const headRows = () => (show.title ? 1 : 0) + (show.desc ? 1 : 0) + (show.meta ? 1 : 0) + (show.path ? 1 : 0) + (show.vars ? 1 : 0) + (show.margins ? 2 : 0) + actionRows + (error ? 1 : 0)
+  const headRows = () => (show.title ? 1 : 0) + (show.desc ? 1 : 0) + (show.meta ? 1 : 0) + (show.path ? 1 : 0) + (isTwin ? 1 : 0) + (show.vars ? 1 : 0) + (show.margins ? 2 : 0) + actionRows + (error ? 1 : 0)
   let shownBody = bodyLines
   let hidden = 0
   if (tight && limit !== null) {
@@ -1082,14 +1114,15 @@ async function renderDetail($: EngineInterface, e: PaneEvent, path: string, limi
       {show.desc ? <Text key="desc" {...LOOK.meta} wrap={lineWrap}>{s.desc}</Text> : null}
       {show.meta ? <Text key="meta" {...LOOK.meta} wrap="truncate-end">{metaText}</Text> : null}
       {show.path ? <Text key="path" {...LOOK.meta} wrap="truncate-start">{s.path}</Text> : null}
+      {isTwin ? <Text key="twin" {...LOOK.badge} wrap="truncate-end">{TWIN_NOTE}</Text> : null}
       {show.vars ? <Text key="vars" {...LOOK.meta} wrap={lineWrap}>{varsText}</Text> : null}
       <Box key="body" flexDirection="column" marginY={show.margins ? 1 : 0}>
         {shownBody.map((line, i) => <Text key={`b${i}`} wrap={lineWrap}>{line || ' '}</Text>)}
         {hidden > 0 && limit !== null && limit - headRows() > 0 ? <Text key="b-more" {...LOOK.meta} wrap="truncate-end">{`\u2026 ${String(hidden)} more line(s); e opens the whole body in the prompt`}</Text> : null}
       </Box>
       <Box key="use" flexDirection="row" flexWrap="wrap" columnGap={2}>
-        <Button plain key="apply" variant="primary" autoFocus onPress={() => { void choose($, s.path) }}>{`[ ${modeLabel(s.mode)} ]`}</Button>
-        <Button plain key="apply-alt" hotkey="a" onPress={() => { void choose($, s.path, otherMode(s.mode)) }}>{`${modeLabel(otherMode(s.mode))} instead`}</Button>
+        <Button plain key="apply" variant="primary" autoFocus onPress={() => { void choose($, s.path) }}>{`[ ${modeLabel(mode)} ]`}</Button>
+        {isTwin ? null : <Button plain key="apply-alt" hotkey="a" onPress={() => { void choose($, s.path, otherMode(mode)) }}>{`${modeLabel(otherMode(mode))} instead`}</Button>}
       </Box>
       <Box key="manage" flexDirection="row" flexWrap="wrap" columnGap={2}>
         <Button plain key="edit-body" hotkey="e" onPress={() => { void editBodyInPrompt($, s) }}>Edit body in prompt</Button>
@@ -1105,19 +1138,20 @@ async function renderDetail($: EngineInterface, e: PaneEvent, path: string, limi
   ))
 }
 
-async function renderFill($: EngineInterface, e: PaneEvent, path: string, mode: SnippetMode): Promise<Drawn> {
+async function renderFill($: EngineInterface, e: PaneEvent, path: string, wanted: SnippetMode): Promise<Drawn> {
   const { Box, Text, Button, Input } = $.ui.resolve(e)
   const s = await byPath($, path)
   const values = (await $.state.get(valuesRef)).value ?? {}
   if (!s) return drawn(null, gone($, e, 'This snippet'))
   const names = placeholdersOf(s.body)
+  const mode = effectiveMode(s, (await getLibrary($))?.all ?? [], wanted)
   const applyLabel = modeLabel(mode).toLowerCase()
   const backView: View = { screen: 'detail', path }
   const goBack = () => { void go($, backView) }
   const apply = () => {
     void (async () => {
       const fresh = (await $.state.get(valuesRef)).value ?? {}
-      await applyNow($, s, fresh, mode)
+      await applyNow($, s, fresh, wanted)
     })()
   }
   const advance = (i: number) => () => {
@@ -1393,8 +1427,22 @@ async function runDirect($: EngineInterface, slug: string): Promise<{ text?: str
     await choose($, s.path)
     return opened
   }
+  if (effectiveMode(s, lib.all, s.mode) === 'submit') {
+    $.clock.after(0, () => { void sendAfterCommand($, s.path) })
+    return {}
+  }
   await choose($, s.path)
   return {}
+}
+
+async function sendAfterCommand($: EngineInterface, path: string): Promise<void> {
+  try {
+    await choose($, path)
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err)
+    $.ui.log('direct: not applied: ' + reason, { to: 'debug' })
+    $.ui.toast('snippets: not applied (' + reason + ')')
+  }
 }
 
 async function runCommand($: EngineInterface, args: string): Promise<{ text?: string }> {
@@ -1427,10 +1475,10 @@ async function runCommand($: EngineInterface, args: string): Promise<{ text?: st
       if (!want) return { text: 'snippets: ' + (await readPageSize($)) + ' results per page; /sn rows <n> sets ' + PAGE_SIZE.min + ' to ' + PAGE_SIZE.max }
       const n = pageSizeOf(want)
       if (String(n) !== want) return { text: 'snippets: rows must be a whole number from ' + PAGE_SIZE.min + ' to ' + PAGE_SIZE.max }
-      await $.store.set(PAGE_SIZE_KEY, n)
+      const isSaved = await saveStored($, [[PAGE_SIZE_KEY, n]])
       await $.state.set(pageSizeRef, n)
       await $.state.set(pageRef, 0)
-      return { text: 'snippets: ' + n + ' results per page' }
+      return { text: 'snippets: ' + n + ' results per page' + (isSaved ? '' : ', for this session only: the setting could not be saved') }
     }
     case 'help':
       return { text: HELP }
@@ -1464,6 +1512,7 @@ async function runCommand($: EngineInterface, args: string): Promise<{ text?: st
 
 export const register: Register = (on, options) => {
   registeredOptions = options ?? {}
+  unsaved.clear()
   on('session.start', async ($, e, next) => {
     await $.state.set(pendingCursorRef, null)
     await $.state.set(bodyEditRef, null)

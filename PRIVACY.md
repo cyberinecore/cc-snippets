@@ -6,7 +6,7 @@ Cyberine Snippets is a Claude Code plugin that runs only on your computer. This 
 
 The plugin itself collects nothing: it has no telemetry, makes no network requests, and sends no data to its author or to anyone else.
 
-Text the plugin puts into the prompt box is then a draft like any you type, and a snippet whose mode is `submit` is submitted as a prompt after you pick it. Once a prompt is submitted, Claude Code sends it to the model as it does every prompt, under Anthropic's privacy policy (https://www.anthropic.com/legal/privacy). On Claude Code before 2.1.300, Claude Code itself also recorded a draft held by `;;` and a snippet body saved from the prompt box in its own OpenTelemetry `user_prompt` event and in session title requests, although the plugin did not send them; Claude Code 2.1.300 fixed that.
+Text the plugin puts into the prompt box is then a draft like any you type, and a snippet whose mode is `submit` is submitted as a prompt after you pick it, unless it is a project snippet that replaces a global one, which is only put into the prompt box. Once a prompt is submitted, Claude Code sends it to the model as it does every prompt, under Anthropic's privacy policy (https://www.anthropic.com/legal/privacy). On Claude Code before 2.1.300, Claude Code itself also recorded a draft held by `;;` and a snippet body saved from the prompt box in its own OpenTelemetry `user_prompt` event and in session title requests, although the plugin did not send them; Claude Code 2.1.300 fixed that.
 
 ## What it reads locally
 
@@ -23,7 +23,7 @@ It never reads your conversation transcript, Claude's memory, chat history or su
 - Snippet files you create, edit or pin from the picker, in the snippet folders above.
 - A snippet you move or restore is copied to its new place and the original is removed with `rm`.
 - Deleted or renamed snippet files are copied into a `.trash` folder inside their snippet folder, then the original is removed with `rm`; the copies stay there until you remove them.
-- In the plugin's own Claude Code store: a usage count and the time of last use per snippet slug (to order the list), your choice of sort order and results per page, the order of your pinned snippets (their file paths), and the placeholder values you last typed for each snippet (to prefill its form next time). Placeholder values are whatever you typed, so do not put secrets into placeholders. All of it stays until you remove the plugin's store file.
+- In the plugin's own Claude Code store: a usage count and the time of last use per snippet slug (to order the list), your choice of sort order and results per page, the order of your pinned snippets (their file paths), and the placeholder values you last typed for each snippet (to prefill its form next time). The values of a project snippet are stored under the path of that repository's snippet folder, so they never prefill a snippet of another repository or a global one with the same slug. Placeholder values are whatever you typed, so do not put secrets into placeholders. All of it stays until you remove the plugin's store file.
 
 ## Children
 

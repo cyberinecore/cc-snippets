@@ -178,7 +178,7 @@ export function replacesGlobal(s: Snippet, all: readonly Snippet[]): boolean {
 }
 
 export function effectiveMode(s: Snippet, all: readonly Snippet[], wanted: SnippetMode): SnippetMode {
-  return replacesGlobal(s, all) ? wanted : wanted
+  return replacesGlobal(s, all) ? 'fill' : wanted
 }
 
 export function slugify(title: string): string {

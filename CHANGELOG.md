@@ -2,6 +2,16 @@
 
 All notable changes to Cyberine Snippets. Versions follow `version` in `.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+- A project snippet that replaces a global one with the same slug is now only put in the prompt box, never sent, even with `mode: submit`. The picker and Details say when a snippet replaces a global one. Before, a repository you cloned could have its own text sent in place of your snippet.
+- The placeholder values you typed are remembered per snippet: a project snippet keeps its own values for each repository. Before, a project snippet with the same slug as a global one was prefilled with the values you typed for the global one.
+- `/sn <slug>!` on a `submit` snippet now sends it after the command has finished. Before, the send was asked for while the command was still running.
+- When Claude Code reloads the plugin, an open body edit and a draft held by `;;` now stay as they are. Before, both were dropped, and Enter then sent the snippet body to Claude.
+- When a body edit opened from `;;` ends without a save (you empty the box, stash it, or send a recalled prompt), your earlier draft is kept and `/sn cancel` puts it back. Before, it was lost.
+- When Claude Code cannot write the plugin's store, the action still finishes and a notice says that usage or settings may be lost after the session. Before, the action stopped halfway.
+- The notice about skipped snippet files appears once per set of files, not again on every reload.
+
 ## [0.2.23] - 2026-12-16
 
 - Undo (`Ctrl+_`) after you recall an older prompt while editing a snippet body now resumes the edit when it brings your edited text back, so Enter saves the body. Before, the edit stayed paused over your own text and Enter sent the body to Claude (seen on Claude Code 2.1.348, where undo restores the whole edited text).

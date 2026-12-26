@@ -739,7 +739,6 @@ function bodyEditHint(title: string, text: string): PromptDecoration {
 async function repaintHint($: EngineInterface): Promise<void> {
   try {
     const { value: editing } = await $.state.get(bodyEditRef)
-    if (editing?.paused === false) return
     if (!editing || editing.paused) return
     const painted = await $.prompt.paint({ text: editing.text, decorations: [bodyEditHint(editing.title, editing.text)] })
     if (!painted.isPainted) $.ui.log('hint: not painted', { to: 'debug' })
@@ -832,7 +831,7 @@ async function noteSkipped($: EngineInterface, errors: readonly LoadError[]): Pr
   const seen = await $.state.get(skippedSeenRef)
   if (seen.value?.includes(files)) return
   const claimed = await $.state.set(skippedSeenRef, [...(seen.value ?? []), files], { ifVersion: seen.version })
-  if (claimed.isSet) $.ui.toast(`snippets: ${errors.length} snippet file(s) skipped, run /sn doctor`, { place: 'bar', key: "other" })
+  if (claimed.isSet) $.ui.toast(`snippets: ${errors.length} snippet file(s) skipped, run /sn doctor`, { place: 'bar', key: 'skipped-files' })
 }
 
 async function paneLimit($: EngineInterface, e: PaneEvent): Promise<number | null> {

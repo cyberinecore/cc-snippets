@@ -1,8 +1,8 @@
 import type { EngineInterface, PluginOptions, PromptDecoration, Register, RenderElement, RenderInput } from 'claude-code'
-import type { Draft, Filter, FormOp, InlineCap, Library, LoadError, MoveTarget, Snippet, SnippetMode, SnippetSource, SortBy, TrashItem, Usage, View } from '../types'
+import type { Draft, Filter, FormOp, HeldDraft, InlineCap, Library, LoadError, MoveTarget, Snippet, SnippetMode, SnippetSource, SortBy, TrashItem, Usage, View } from '../types'
 import { insertAt, redirectEdit } from '../src/caret'
 import type { Layout, Placement } from '../src/look'
-import { BULLET, DOCK_CHROME, FIELDS, fillRefusalNote, INLINE_CHROME, PAGE_SIZE, PIN_MARK, FORM_TITLE, LOOK, fit, layoutFor, pageSizeOf, metaLine, modeLabel, otherMode, plainLine, previewOf, rowColumns, shortDesc, sourceLetter, padStartCells, textRows, TWIN_NOTE, twinFillNote, wrappedRows } from '../src/look'
+import { BULLET, DOCK_CHROME, draftRefusalNote, FIELDS, fillRefusalNote, INLINE_CHROME, PAGE_SIZE, PIN_MARK, FORM_TITLE, LOOK, fit, layoutFor, pageSizeOf, metaLine, modeLabel, otherMode, plainLine, previewOf, rowColumns, shortDesc, sourceLetter, padStartCells, textRows, TWIN_NOTE, twinFillNote, wrappedRows } from '../src/look'
 import { applyDraftPatch, cleanFolder, effectiveMode, folderOf, isUnder, joinPath, valueOf, mergeSources, parseSnippet, recallValues, rememberValues, replacesGlobal, serializeSnippet, shortSlug, slugFromPath, slugify, titleFromDraft, trashSlug } from '../src/model'
 import type { RememberedValues } from '../src/model'
 import { clockValues, placeholdersOf, renderBody } from '../src/placeholders'
@@ -22,6 +22,7 @@ const pendingCursorRef = { plugin: 'cyberine-snippets', key: 'pendingCursor' } a
 const bodyEditRef = { plugin: 'cyberine-snippets', key: 'bodyEdit' } as const
 const endedEditRef = { plugin: 'cyberine-snippets', key: 'endedEdit' } as const
 const heldRef = { plugin: 'cyberine-snippets', key: 'held' } as const
+const skippedSeenRef = { plugin: 'cyberine-snippets', key: 'skippedSeen' } as const
 const staleRef = { plugin: 'cyberine-snippets', key: 'stale' } as const
 const noticeRef = { plugin: 'cyberine-snippets', key: 'notice' } as const
 const recentRef = { plugin: 'cyberine-snippets', key: 'recent' } as const
@@ -56,6 +57,7 @@ const SNIPPETS_DIR_KEY = 'cyberine-snippets.snippets_dir'
 const PLUGIN_NAME = 'cyberine-snippets'
 const CLEAR_GRACE_MS = 250
 const STORE_FAILED_NOTE = 'snippets: could not save usage or settings to disk; they may be lost after this session'
+const KEPT_DRAFT_NOTE = 'Your earlier draft is kept: /sn cancel puts it back.'
 const NARROW_TRIGGER_NOTE = 'snippets: ;; needs a terminal 110+ columns wide; your draft is back. Type /sn to open the picker at this width.'
 
 type PromptChangeLike = { text: string; cursor: number; origin: { kind: string; name?: string } }
@@ -410,13 +412,18 @@ async function closePicker($: EngineInterface): Promise<void> {
   await $.ui.close({ id: PANE })
 }
 
+async function fillDraft($: EngineInterface, draft: HeldDraft): Promise<{ isFilled: boolean; refusal?: string }> {
+  const filled = await $.prompt.fill({ text: draft.text, mode: 'replace', cursor: draft.cursor })
+  if (filled.isFilled && filled.cursor !== draft.cursor) await $.state.set(pendingCursorRef, { text: filled.text, cursor: draft.cursor, at: filled.cursor })
+  return filled
+}
+
 async function restoreHeld($: EngineInterface, why: string): Promise<void> {
   const { value: held } = await $.state.get(heldRef)
   $.ui.log(`trigger: restore (${why}), held=${held ? 'yes' : 'no'}`, { to: 'debug' })
   if (!held) return
   await $.state.set(heldRef, null)
-  const filled = await $.prompt.fill({ text: held.text, mode: 'replace', cursor: held.cursor })
-  if (filled.isFilled && filled.cursor !== held.cursor) await $.state.set(pendingCursorRef, { text: filled.text, cursor: held.cursor, at: filled.cursor })
+  await fillDraft($, held)
 }
 
 async function focusFromTrigger($: EngineInterface): Promise<void> {
@@ -740,7 +747,6 @@ async function editBodyInPrompt($: EngineInterface, target: Saved): Promise<void
   const { value: held } = await $.state.get(heldRef)
   await $.state.set(heldRef, null)
   await $.state.set(bodyEditRef, { slug: target.slug, title: target.title, path: target.path, text: target.body, paused: false, seq: 0, ...(held && held.text ? { draft: held } : {}) })
-  await $.state.set(endedEditRef, null)
   $.ui.status(editingStatus(target.title))
 }
 
@@ -753,18 +759,67 @@ function editingStatus(title: string): string {
   return `Editing snippet "${title}": Enter saves it, /sn cancel stops`
 }
 
+function pausedStatus(title: string): string {
+  return `Paused editing snippet "${title}": come back to your edited text to resume, /sn cancel stops`
+}
+
+function stoppedNote(title: string, hasDraft: boolean): string {
+  return `snippets: stopped editing "${title}"; nothing was saved` + (hasDraft ? '. ' + KEPT_DRAFT_NOTE : '')
+}
+
 async function endAfterClear($: EngineInterface, path: string, seq: number): Promise<void> {
   const { value: editing } = await $.state.get(bodyEditRef)
   if (!editing || editing.path !== path || editing.seq !== seq) return
   await endBodyEdit($)
-  $.ui.toast(`snippets: stopped editing "${editing.title}"; nothing was saved`)
+  $.ui.toast(stoppedNote(editing.title, editing.draft !== undefined))
 }
 
 async function endBodyEdit($: EngineInterface, saved = false): Promise<void> {
   const { value: editing } = await $.state.get(bodyEditRef)
+  const { value: earlier } = await $.state.get(endedEditRef)
+  const ended = !saved && editing ? { title: editing.title } : null
+  await $.state.set(endedEditRef, editing?.draft ? { title: editing.title, draft: editing.draft } : earlier?.draft ? earlier : ended)
   await $.state.set(bodyEditRef, null)
-  await $.state.set(endedEditRef, editing && !saved ? { title: editing.title } : null)
   $.ui.status(undefined)
+}
+
+async function cancelEdit($: EngineInterface): Promise<string> {
+  const { value: editing } = await $.state.get(bodyEditRef)
+  const { value: ended } = await $.state.get(endedEditRef)
+  if (editing) await endBodyEdit($)
+  if (editing && !editing.draft) return stoppedNote(editing.title, ended?.draft !== undefined)
+  const stopped = editing ?? ended
+  if (!stopped) return 'snippets: nothing was being edited'
+  if (!stopped.draft) return `snippets: editing "${stopped.title}" had already stopped; nothing was saved`
+  const note = editing ? stoppedNote(stopped.title, false) : `snippets: editing "${stopped.title}" had already stopped`
+  const filled = await fillDraft($, stopped.draft)
+  if (!filled.isFilled) return `${note}. ${draftRefusalNote(filled.refusal)}`
+  await $.state.set(endedEditRef, editing ? { title: editing.title } : null)
+  return `${note}. Your draft is back in the prompt.`
+}
+
+async function keepOpenEdit($: EngineInterface): Promise<void> {
+  const { value: editing } = await $.state.get(bodyEditRef)
+  if (!editing) return
+  $.ui.status(editing.paused ? pausedStatus(editing.title) : editingStatus(editing.title))
+  const box = await $.prompt.read()
+  if (box.text === '') $.clock.after(CLEAR_GRACE_MS, () => { void endAfterClear($, editing.path, editing.seq) })
+}
+
+async function keepHeldDraft($: EngineInterface): Promise<void> {
+  const { value: held } = await $.state.get(heldRef)
+  if (!held) return
+  const panes = await $.ui.panes().catch(() => [])
+  if (!panes.some(p => p.id === PANE && p.isPlaced)) $.clock.after(0, () => { void focusFromTrigger($) })
+}
+
+async function noteSkipped($: EngineInterface, errors: readonly LoadError[]): Promise<void> {
+  if (errors.length === 0) return
+  const files = errors.map(err => err.path).sort().join('\n')
+  const seen = await $.state.get(skippedSeenRef)
+  if (seen.value?.includes(files)) return
+  const claimed = await $.state.set(skippedSeenRef, [...(seen.value ?? []), files], { ifVersion: seen.version })
+  if (claimed.isSet) $.ui.toast(`snippets: ${errors.length} snippet file(s) skipped, run /sn doctor`)
 }
 
 async function paneLimit($: EngineInterface, e: PaneEvent): Promise<number | null> {
@@ -1482,19 +1537,8 @@ async function runCommand($: EngineInterface, args: string): Promise<{ text?: st
     }
     case 'help':
       return { text: HELP }
-    case 'cancel': {
-      const { value: editing } = await $.state.get(bodyEditRef)
-      if (editing) {
-        await endBodyEdit($)
-        if (editing.draft) {
-          await $.prompt.fill({ text: editing.draft.text, mode: 'replace', cursor: editing.draft.cursor })
-          return { text: `snippets: stopped editing "${editing.title}"; nothing was saved. Your draft is back in the prompt.` }
-        }
-        return { text: `snippets: stopped editing "${editing.title}"; nothing was saved` }
-      }
-      const { value: ended } = await $.state.get(endedEditRef)
-      return { text: ended ? `snippets: editing "${ended.title}" had already stopped; nothing was saved` : 'snippets: nothing was being edited' }
-    }
+    case 'cancel':
+      return { text: await cancelEdit($) }
     case 'trash':
       await $.state.set(heldRef, null)
       return openTrash($)
@@ -1515,13 +1559,12 @@ export const register: Register = (on, options) => {
   unsaved.clear()
   on('session.start', async ($, e, next) => {
     await $.state.set(pendingCursorRef, null)
-    await $.state.set(bodyEditRef, null)
-    await $.state.set(endedEditRef, null)
-    await $.state.set(heldRef, null)
+    await keepOpenEdit($)
     await $.command.register({ name: 'snippets', description: 'Pick, fill and manage saved prompt snippets (short: /sn)', argumentHint: '[query | slug! | new | trash | cancel | reload | rows | list | doctor | help]' })
     await $.command.register({ name: 'sn', description: 'Snippets picker (same as /snippets)', argumentHint: '[query | slug! | new | trash | cancel | reload | rows | list | doctor | help]' })
     const library = await reload($)
-    if (library.errors.length > 0) $.ui.toast(`snippets: ${library.errors.length} snippet file(s) skipped, run /sn doctor`)
+    await noteSkipped($, library.errors)
+    await keepHeldDraft($)
     return next(e)
   })
 
@@ -1566,21 +1609,29 @@ export const register: Register = (on, options) => {
     const { value: editing } = await $.state.get(bodyEditRef)
     if (editing?.paused && e.origin.kind === 'composer' && !e.text.trimStart().startsWith('/')) {
       await endBodyEdit($)
+      if (editing.draft) $.ui.toast(stoppedNote(editing.title, true))
       return next(e)
     }
     if (!editing || e.origin.kind !== 'composer' || e.text.trimStart().startsWith('/')) return next(e)
     const s = (await getLibrary($))?.all.find(x => x.path === editing.path)
     if (!s) {
       await endBodyEdit($)
-      return { drop: `snippets: "${editing.title}" is gone (${editing.path}); your text was not sent. Run /sn reload, or press Enter again to send it.` }
+      const keptNote = editing.draft ? ' ' + KEPT_DRAFT_NOTE : ''
+      return { drop: `snippets: "${editing.title}" is gone (${editing.path}); your text was not sent. Run /sn reload, or press Enter again to send it.${keptNote}` }
     }
     await $.state.set(bodyEditRef, { ...editing, seq: editing.seq + 1 })
     const r = await saveDraft($, 'edit', s.path, { ...draftFrom(s, 'edit'), body: e.text })
     if (!r.ok) return { drop: `snippets: not saved: ${r.error}. Your text was not sent; /sn cancel stops editing.` }
     await endBodyEdit($, true)
     savedEcho = { body: e.text, draft: editing.draft }
-    await $.prompt.fill(editing.draft ? { text: editing.draft.text, mode: 'replace', cursor: editing.draft.cursor } : { text: '', mode: 'replace' })
-    const draftNote = editing.draft ? ' Your draft is back in the prompt.' : ''
+    let draftNote = ''
+    if (editing.draft) {
+      const filled = await fillDraft($, editing.draft)
+      if (filled.isFilled) await $.state.set(endedEditRef, null)
+      draftNote = ' ' + (filled.isFilled ? 'Your draft is back in the prompt.' : draftRefusalNote(filled.refusal))
+    } else {
+      await $.prompt.fill({ text: '', mode: 'replace' })
+    }
     return { drop: `snippets: saved the body of "${r.saved.title}" (${r.saved.path}); nothing was sent to Claude.${draftNote}` }
   }).catch(async ($, e, next) => {
     if (next.called || e.origin.kind !== 'composer' || e.text.trimStart().startsWith('/')) return next(e)
@@ -1615,6 +1666,7 @@ export const register: Register = (on, options) => {
     if (!editing || editing.paused) return result
     if (result.text === '') {
       await endBodyEdit($)
+      if (editing.draft) $.ui.toast(stoppedNote(editing.title, true))
       return result
     }
     if (result.text !== editing.text) await $.state.set(bodyEditRef, { ...editing, text: result.text })
@@ -1645,7 +1697,7 @@ export const register: Register = (on, options) => {
       $.ui.status(editingStatus(editing.title))
     } else if (change.origin.kind === 'history' && !editing.paused) {
       await $.state.set(bodyEditRef, { ...editing, paused: true })
-      $.ui.status(`Paused editing snippet "${editing.title}": come back to your edited text to resume, /sn cancel stops`)
+      $.ui.status(pausedStatus(editing.title))
       $.ui.toast(`snippets: paused editing "${editing.title}"; Enter sends this prompt to Claude. Come back to your edited text to resume.`)
     } else if (change.origin.kind !== 'history' && !editing.paused && change.text !== editing.text) {
       await $.state.set(bodyEditRef, { ...editing, text: change.text })

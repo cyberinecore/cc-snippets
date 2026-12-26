@@ -195,7 +195,16 @@ export function fillRefusalNote(refusal: string | undefined, what: 'snippet' | '
       ? 'snippets: the prompt box did not confirm the body, so it may be there; if it is, clear it before Enter, which would send it instead of saving'
       : 'snippets: the prompt box did not confirm the snippet, so it may be there; check the prompt before inserting again'
   }
-  if (refusal === 'dialog') return `snippets: ${subject} was not inserted (a dialog holds the keys)`
-  if (refusal === 'no_composer') return `snippets: ${subject} was not inserted (this session has no prompt box)`
-  return `snippets: ${subject} was not inserted (${refusal ?? 'the prompt box did not take it'})`
+  return `snippets: ${subject} was not inserted (${refusalCause(refusal)})`
+}
+
+export function draftRefusalNote(refusal: string | undefined): string {
+  if (refusal === 'unanswered') return 'The prompt box did not confirm your draft, so it may be there; if it is not, /sn cancel tries again.'
+  return `Your draft was not put back (${refusalCause(refusal)}); it is kept, /sn cancel tries again.`
+}
+
+function refusalCause(refusal: string | undefined): string {
+  if (refusal === 'dialog') return 'a dialog holds the keys'
+  if (refusal === 'no_composer') return 'this session has no prompt box'
+  return refusal ?? 'the prompt box did not take it'
 }

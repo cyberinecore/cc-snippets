@@ -3,7 +3,7 @@ import type { Snippet } from '../types'
 import { cleanFolder, effectiveMode, folderOf, isUnder, joinPath, mergeSources, parseFrontmatter, parseSnippet, recallValues, rememberValues, replacesGlobal, serializeSnippet, slugFromPath, slugify, titleFromDraft, trashSlug } from '../src/model'
 import { clockValues, placeholdersOf, renderBody } from '../src/placeholders'
 import { rank, reorderPinned } from '../src/search'
-import { cellWidth, fillRefusalNote, fit, padStartCells, plainLine, rowColumns, textRows, wrappedRows } from '../src/look'
+import { cellWidth, draftRefusalNote, fillRefusalNote, fit, padStartCells, plainLine, rowColumns, textRows, wrappedRows } from '../src/look'
 import { insertAt, redirectEdit } from '../src/caret'
 
 const snip = (over: Partial<Snippet>): Snippet => ({
@@ -356,6 +356,12 @@ describe('fill refusal notes', () => {
 
   test('an absent cause, as a hook refusal arrives, keeps the refusing arm', () => {
     expect(fillRefusalNote(undefined, 'body')).toBe('snippets: the body was not inserted (the prompt box did not take it)')
+  })
+
+  test('a draft that was not put back is said to be kept, with the cause', () => {
+    expect(draftRefusalNote('dialog')).toBe('Your draft was not put back (a dialog holds the keys); it is kept, /sn cancel tries again.')
+    expect(draftRefusalNote(undefined)).toBe('Your draft was not put back (the prompt box did not take it); it is kept, /sn cancel tries again.')
+    expect(draftRefusalNote('unanswered')).toMatch(/may be there; if it is not, \/sn cancel tries again\.$/)
   })
 })
 

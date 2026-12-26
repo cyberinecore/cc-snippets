@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
-import type { On, PromptEditInput, PromptEditResult, RenderInput } from 'claude-code'
+import type { On, PromptEditInput, PromptEditResult, RenderInput, UiPane } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
 
 const PLUGIN = 'cyberine-snippets'
@@ -112,6 +112,15 @@ const stateOf = (on: On) => {
 }
 const hasPromptChange = (p: unknown) => typeof (p as Partial<ChangeCall>).change === 'function'
 const engineChange = (on: On) => on('prompt.change', async ($, e) => ({ text: (e as { text: string }).text }))
+
+const sessionStarts = (on: On, panes: () => UiPane[] = () => []) => {
+  on('session.start', async ($, e) => ({ cwd: e.cwd }))
+  on('command.register', async ($, e) => ({ value: { command: e.name } }))
+  on('ui.panes', async () => ({ value: panes() }))
+}
+const startSession = ($: Parameters<TestBody>[0]) => $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+const lastWrite = (w: World) => Math.max(...[...w.files.values()].map(f => f.mtimeMs))
+const sendNow = (text: string) => ({ text, wait: false, turnId: 'turn-1', origin: { kind: 'composer' as const } })
 
 const run = (args: string) => ({ command: 'sn', args, origin: { kind: 'composer' as const }, presentation: { isFullscreen: true, columns: 150 } })
 
@@ -769,6 +778,40 @@ describe('manage', () => {
     expect((await $.command.run(run('cancel'))).text).toBe('snippets: editing "Plan before coding" had already stopped; nothing was saved')
   })
 
+  test('send now (Ctrl+Enter over a running turn) during a body edit saves the body once and sends nothing; the next one is sent', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    const clock = mock.clock(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    const before = lastWrite(w)
+    await changeOf($.prompt)({ text: '', cursor: 0, origin: { kind: 'clear' } })
+    const r = await $.prompt.submit(sendNow('Sent now'))
+    expect(r.drop).toMatch(/saved the body of "Plan before coding"/)
+    await changeOf($.prompt)({ text: 'Sent now', cursor: 8, origin: { kind: 'engine' } })
+    await clock.advance(250)
+    expect(w.files.get(`${ROOT}/multi-line.md`)).toEqual({ text: '---\ntitle: Plan before coding\ntags: [plan]\n---\nSent now\n', mtimeMs: before + 1 })
+    expect(lastWrite(w)).toBe(before + 1)
+    expect(w.submits).toHaveLength(0)
+    expect(w.box.text).toBe('')
+    expect(w.toasts.filter(t => t.includes('stopped editing'))).toEqual([])
+    const next = await $.prompt.submit(sendNow('a normal prompt'))
+    expect(next.drop).toBeUndefined()
+    expect(w.submits).toEqual(['a normal prompt'])
+    expect(lastWrite(w)).toBe(before + 1)
+  })
+
+  test('emptying the box by typing during a plain body edit stops it without a toast', async ($, on) => {
+    const w = world(on)
+    const state = stateOf(on)
+    on('prompt.edit', async ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }))
+    await startBodyEdit($, w)
+    await editOf($.prompt)({ origin: { kind: 'composer' }, text: 'x', cursor: 1, start: 0, end: 1, inputText: '' })
+    expect(state.get('bodyEdit')).toBeNull()
+    expect(w.toasts).toEqual([])
+    expect((await $.command.run(run('cancel'))).text).toBe('snippets: editing "Plan before coding" had already stopped; nothing was saved')
+  })
+
   test('/sn cancel after a saved body edit says nothing was being edited', async ($, on) => {
     const w = world(on)
     await startBodyEdit($, w)
@@ -980,7 +1023,17 @@ describe('insert at the caret with ;;', () => {
     await ui.unmount()
   })
 
-  test('a Ctrl+S stash during a body edited from ;; ends the edit, saves nothing and puts no draft back unasked', async ($, on) => {
+  const STOPPED_KEPT = 'snippets: stopped editing "Plan before coding"; nothing was saved. Your earlier draft is kept: /sn cancel puts it back.'
+  const expectDraftBackOnce = async ($: Parameters<TestBody>[0], w: World) => {
+    const fillsBefore = w.fills.length
+    expect((await $.command.run(run('cancel'))).text).toBe('snippets: editing "Plan before coding" had already stopped. Your draft is back in the prompt.')
+    expect(w.fills.slice(fillsBefore)).toEqual(['keep this'])
+    if (w.cursors[w.cursors.length - 1] !== undefined) expect(w.cursors[w.cursors.length - 1]).toBe(5)
+    expect((await $.command.run(run('cancel'))).text).toBe('snippets: nothing was being edited')
+    expect(w.fills).toHaveLength(fillsBefore + 1)
+  }
+
+  test('a Ctrl+S stash during a body edited from ;; ends the edit, saves nothing, puts no draft back unasked and keeps it for /sn cancel, once', async ($, on) => {
     if (!hasPromptChange($.prompt)) return
     let state = new Map<string, unknown>()
     const { w, ui, clock } = await editBodyFromTrigger($, on, o => { state = stateOf(o); engineChange(o) })
@@ -991,12 +1044,196 @@ describe('insert at the caret with ;;', () => {
     await clock.advance(250)
     expect(state.get('bodyEdit')).toBeNull()
     expect(state.get('held')).toBeNull()
-    expect(w.toasts).toContain('snippets: stopped editing "Plan before coding"; nothing was saved')
+    expect(w.toasts).toContain(STOPPED_KEPT)
     expect(w.fills).toHaveLength(fillsBefore)
     expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toBe(original)
     const after = await $.prompt.submit({ text: 'a normal prompt', wait: false, origin: { kind: 'composer' } })
     expect(after.drop).toBeUndefined()
+    expect(w.fills).toHaveLength(fillsBefore)
+    await expectDraftBackOnce($, w)
     await ui.unmount()
+  })
+
+  test('emptying the box by typing during a body edited from ;; keeps the earlier draft for /sn cancel and says so', async ($, on) => {
+    const { w, ui } = await editBodyFromTrigger($, on)
+    const fillsBefore = w.fills.length
+    const emptied = await editOf($.prompt)({ origin: { kind: 'composer' }, text: 'x', cursor: 1, start: 0, end: 1, inputText: '' })
+    expect(emptied.text).toBe('')
+    expect(w.toasts).toContain(STOPPED_KEPT)
+    expect(w.fills).toHaveLength(fillsBefore)
+    await expectDraftBackOnce($, w)
+    await ui.unmount()
+  })
+
+  test('sending a recalled entry during a body edited from ;; keeps the earlier draft for /sn cancel and says so', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const { w, ui } = await editBodyFromTrigger($, on, engineChange)
+    await changeOf($.prompt)({ text: 'an old prompt', cursor: 13, origin: { kind: 'history' } })
+    const r = await $.prompt.submit({ text: 'an old prompt', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toBeUndefined()
+    expect(w.submits).toEqual(['an old prompt'])
+    expect(w.toasts).toContain(STOPPED_KEPT)
+    await expectDraftBackOnce($, w)
+    await ui.unmount()
+  })
+
+  test('when the snippet file is gone at Enter, a body edited from ;; keeps the earlier draft for /sn cancel and says so', async ($, on) => {
+    const { w, ui } = await editBodyFromTrigger($, on)
+    w.files.delete(`${ROOT}/multi-line.md`)
+    await $.command.run(run('reload'))
+    const r = await $.prompt.submit({ text: 'My edit', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/is gone .+ press Enter again to send it\. Your earlier draft is kept: \/sn cancel puts it back\.$/)
+    expect(w.submits).toHaveLength(0)
+    await expectDraftBackOnce($, w)
+    await ui.unmount()
+  })
+
+  test('a draft the prompt box refuses on /sn cancel is kept, said so, and comes back on the next /sn cancel', async ($, on) => {
+    const { w, ui } = await editBodyFromTrigger($, on)
+    const refused = 'Your draft was not put back (the prompt box did not take it); it is kept, /sn cancel tries again.'
+    w.refusal = 'dialog'
+    expect((await $.command.run(run('cancel'))).text).toBe(`snippets: stopped editing "Plan before coding"; nothing was saved. ${refused}`)
+    expect((await $.command.run(run('cancel'))).text).toBe(`snippets: editing "Plan before coding" had already stopped. ${refused}`)
+    expect(w.box.text).not.toBe('keep this')
+    w.refusal = null
+    await expectDraftBackOnce($, w)
+    await ui.unmount()
+  })
+
+  test('a draft the prompt box refuses after a save is kept, said so, and comes back on /sn cancel', async ($, on) => {
+    const { w, ui } = await editBodyFromTrigger($, on)
+    w.refusal = 'dialog'
+    const r = await $.prompt.submit({ text: 'Edited from the trigger', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/saved the body of "Plan before coding" .+ Your draft was not put back \(.+\); it is kept, \/sn cancel tries again\.$/)
+    w.refusal = null
+    await expectDraftBackOnce($, w)
+    await ui.unmount()
+  })
+
+  test('a plain body edit saved after a stopped one does not lose the draft kept from ;;', async ($, on) => {
+    const { w, ui } = await editBodyFromTrigger($, on)
+    await editOf($.prompt)({ origin: { kind: 'composer' }, text: 'x', cursor: 1, start: 0, end: 1, inputText: '' })
+    await ui.unmount()
+    await $.command.run(run('plan'))
+    const plain = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(60, 'dock') })
+    await plain.press({ key: 'details' })
+    await plain.press({ key: 'edit-body' })
+    const r = await $.prompt.submit({ text: 'Plain edit', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/nothing was sent to Claude\.$/)
+    expect(w.box.text).toBe('')
+    await expectDraftBackOnce($, w)
+    await plain.unmount()
+  })
+
+  test('send now during a body edited from ;; saves once and puts the draft back once', async ($, on) => {
+    const { w, ui } = await editBodyFromTrigger($, on)
+    const before = lastWrite(w)
+    const fillsBefore = w.fills.length
+    const r = await $.prompt.submit(sendNow('Sent now'))
+    expect(r.drop).toMatch(/nothing was sent to Claude\. Your draft is back in the prompt\.$/)
+    expect(lastWrite(w)).toBe(before + 1)
+    expect([...w.files.values()].filter(f => f.text.endsWith('---\nSent now\n'))).toHaveLength(1)
+    expect(w.fills.slice(fillsBefore)).toEqual(['keep this'])
+    expect(w.submits).toHaveLength(0)
+    await ui.unmount()
+  })
+
+  test('send now while ;; holds a draft is held back, writes nothing and keeps the draft', async ($, on) => {
+    const w = world(on)
+    const state = stateOf(on)
+    const clock = mock.clock(on)
+    await $.command.run(run('reload'))
+    await editOf($.prompt)(typeTrigger('keep ;this', 6))
+    await clock.advance(1)
+    const before = lastWrite(w)
+    const fillsBefore = w.fills.length
+    const r = await $.prompt.submit(sendNow('typed over the picker'))
+    expect(r.drop).toMatch(/holding your draft/)
+    expect(w.submits).toHaveLength(0)
+    expect(lastWrite(w)).toBe(before)
+    expect(w.fills).toHaveLength(fillsBefore)
+    expect(state.get('held')).toEqual({ text: 'keep this', cursor: 5 })
+  })
+
+  test('a repeated session.start keeps an open body edit, so Enter still saves it and the ;; draft comes back', async ($, on) => {
+    const { w, ui, clock } = await editBodyFromTrigger($, on, sessionStarts)
+    await startSession($)
+    await clock.advance(250)
+    expect(w.statuses[w.statuses.length - 1]).toMatch(/^Editing snippet "Plan before coding"/)
+    const r = await $.prompt.submit({ text: 'Edited across a reload', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/saved the body of "Plan before coding" .+ Your draft is back in the prompt\.$/)
+    expect(w.submits).toHaveLength(0)
+    expect(w.box.text).toBe('keep this')
+    await ui.unmount()
+  })
+
+  test('a repeated session.start over an empty box ends the body edit after the grace, so the next prompt is sent, and keeps the draft across another start', async ($, on) => {
+    let state = new Map<string, unknown>()
+    const { w, ui, clock } = await editBodyFromTrigger($, on, o => { state = stateOf(o); sessionStarts(o) })
+    const before = lastWrite(w)
+    w.box = { text: '', cursor: 0 }
+    await startSession($)
+    await clock.advance(250)
+    expect(state.get('bodyEdit')).toBeNull()
+    expect(w.toasts).toContain(STOPPED_KEPT)
+    const r = await $.prompt.submit({ text: 'a first prompt', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toBeUndefined()
+    expect(w.submits).toEqual(['a first prompt'])
+    expect(lastWrite(w)).toBe(before)
+    await startSession($)
+    await expectDraftBackOnce($, w)
+    await ui.unmount()
+  })
+
+  test('a repeated session.start between the Enter that clears the box and its submit still saves the body', async ($, on) => {
+    const { w, ui, clock } = await editBodyFromTrigger($, on, sessionStarts)
+    w.box = { text: '', cursor: 0 }
+    await startSession($)
+    const r = await $.prompt.submit({ text: 'Saved in the gap', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/saved the body of "Plan before coding"/)
+    await clock.advance(250)
+    expect(w.submits).toHaveLength(0)
+    expect(w.toasts.filter(t => t.includes('stopped editing'))).toEqual([])
+    await ui.unmount()
+  })
+
+  test('a repeated session.start keeps a held ;; draft, and opens the picker again only when its pane is gone', async ($, on) => {
+    const w = world(on)
+    const state = stateOf(on)
+    const clock = mock.clock(on)
+    let panes: UiPane[] = [{ id: PANE, title: 'Snippets', isShown: true, isFocused: true, isPlaced: true }]
+    sessionStarts(on, () => panes)
+    await $.command.run(run('reload'))
+    await editOf($.prompt)(typeTrigger('keep ;this', 6))
+    await clock.advance(1)
+    const opensBefore = w.opens
+    await startSession($)
+    await clock.advance(1)
+    expect(w.opens).toBe(opensBefore)
+    expect(state.get('held')).toEqual({ text: 'keep this', cursor: 5 })
+    panes = []
+    await startSession($)
+    await clock.advance(1)
+    expect(w.opens).toBe(opensBefore + 1)
+    expect(state.get('held')).toEqual({ text: 'keep this', cursor: 5 })
+    const r = await $.prompt.submit({ text: 'typed meanwhile', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/holding your draft/)
+  })
+
+  test('session.start says which files it skipped once per distinct set', async ($, on) => {
+    const w = world(on)
+    sessionStarts(on)
+    const skips = () => w.toasts.filter(t => t.includes('skipped'))
+    await startSession($)
+    await startSession($)
+    expect(skips()).toEqual(['snippets: 1 snippet file(s) skipped, run /sn doctor'])
+    w.files.set(`${ROOT}/broken-too.md`, { text: 'no front matter', mtimeMs: 50 })
+    await startSession($)
+    await startSession($)
+    expect(skips()).toEqual(['snippets: 1 snippet file(s) skipped, run /sn doctor', 'snippets: 2 snippet file(s) skipped, run /sn doctor'])
+    w.files.delete(`${ROOT}/broken-too.md`)
+    await startSession($)
+    expect(skips()).toHaveLength(2)
   })
 
   test('a submit-mode snippet picked from ;; is inserted, not sent', async ($, on) => {

@@ -304,6 +304,7 @@ async function saveStored($: EngineInterface, entries: ReadonlyArray<readonly [k
       unsaved.delete(key)
     } catch (err: unknown) {
       isSaved = false
+      throw err
       unsaved.set(key, value)
       $.ui.log('store: could not write ' + key + ': ' + String(err), { to: 'debug' })
     }
@@ -800,6 +801,7 @@ async function cancelEdit($: EngineInterface): Promise<string> {
 
 async function keepOpenEdit($: EngineInterface): Promise<void> {
   const { value: editing } = await $.state.get(bodyEditRef)
+  await $.state.set(bodyEditRef, null)
   if (!editing) return
   $.ui.status(editing.paused ? pausedStatus(editing.title) : editingStatus(editing.title))
   const box = await $.prompt.read()

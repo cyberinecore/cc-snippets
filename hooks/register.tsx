@@ -736,6 +736,17 @@ function bodyEditHint(title: string, text: string): PromptDecoration {
   return { start: text.length, end: text.length, virtualText: `  (Enter saves "${title}", /sn cancel stops)`, dimColor: true }
 }
 
+async function repaintHint($: EngineInterface): Promise<void> {
+  try {
+    const { value: editing } = await $.state.get(bodyEditRef)
+    if (!editing || editing.paused) return
+    const painted = await $.prompt.paint({ text: editing.text, decorations: [bodyEditHint(editing.title, editing.text)] })
+    if (!painted.isPainted) $.ui.log('hint: not painted', { to: 'debug' })
+  } catch (err: unknown) {
+    $.ui.log('hint: not painted: ' + String(err), { to: 'debug' })
+  }
+}
+
 async function editBodyInPrompt($: EngineInterface, target: Saved): Promise<void> {
   await closePicker($)
   const filled = await $.prompt.fill({ text: target.body, mode: 'replace', decorations: [bodyEditHint(target.title, target.body)] })
@@ -804,6 +815,7 @@ async function keepOpenEdit($: EngineInterface): Promise<void> {
   $.ui.status(editing.paused ? pausedStatus(editing.title) : editingStatus(editing.title))
   const box = await $.prompt.read()
   if (box.text === '') $.clock.after(CLEAR_GRACE_MS, () => { void endAfterClear($, editing.path, editing.seq) })
+  else $.clock.after(0, () => { void repaintHint($) })
 }
 
 async function keepHeldDraft($: EngineInterface): Promise<void> {
@@ -819,7 +831,7 @@ async function noteSkipped($: EngineInterface, errors: readonly LoadError[]): Pr
   const seen = await $.state.get(skippedSeenRef)
   if (seen.value?.includes(files)) return
   const claimed = await $.state.set(skippedSeenRef, [...(seen.value ?? []), files], { ifVersion: seen.version })
-  if (claimed.isSet) $.ui.toast(`snippets: ${errors.length} snippet file(s) skipped, run /sn doctor`)
+  if (claimed.isSet) $.ui.toast(`snippets: ${errors.length} snippet file(s) skipped, run /sn doctor`, { place: 'bar', key: 'skipped-files' })
 }
 
 async function paneLimit($: EngineInterface, e: PaneEvent): Promise<number | null> {
@@ -1695,6 +1707,7 @@ export const register: Register = (on, options) => {
     } else if ((change.origin.kind === 'history' || change.origin.kind === 'undo') && editing.paused && change.text === editing.text) {
       await $.state.set(bodyEditRef, { ...editing, paused: false })
       $.ui.status(editingStatus(editing.title))
+      $.clock.after(0, () => { void repaintHint($) })
     } else if (change.origin.kind === 'history' && !editing.paused) {
       await $.state.set(bodyEditRef, { ...editing, paused: true })
       $.ui.status(pausedStatus(editing.title))

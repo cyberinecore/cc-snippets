@@ -65,7 +65,9 @@ export type HeldDraft = { text: string; cursor: number }
 
 export type BodyEdit = { slug: string; title: string; path: string; text: string; paused: boolean; seq: number; draft?: HeldDraft }
 
-export type EndedEdit = { title: string; draft?: HeldDraft }
+export type EndedEdit = { title: string | null; draft?: HeldDraft }
+
+export type SavedEcho = { body: string; draft?: HeldDraft }
 
 export type InlineCap = { bodyRows: number; viewportRows: number }
 
@@ -88,6 +90,7 @@ declare module 'claude-code' {
       bodyEdit: BodyEdit | null
       endedEdit: EndedEdit | null
       held: HeldDraft | null
+      savedEcho: SavedEcho | null
       skippedSeen: string[]
       stale: boolean
       notice: string

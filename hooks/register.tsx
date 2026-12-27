@@ -852,7 +852,6 @@ async function keepOpenEdit($: EngineInterface): Promise<void> {
   }
   $.ui.status(editing.paused || isOtherText ? pausedStatus(editing.title) : editingStatus(editing.title))
   if (box.text === '') $.clock.after(CLEAR_GRACE_MS, () => { void endAfterClear($, editing.path, editing.seq) })
-  else $.clock.after(0, () => { void repaintHint($) })
 }
 
 async function keepHeldDraft($: EngineInterface): Promise<void> {

@@ -11,7 +11,7 @@ All notable changes to Cyberine Snippets. Versions follow `version` in `.claude-
 - A send that fails now says why in a notice.
 - A snippet with a slug such as `constructor` now gets a correct use count and place in the list.
 - Needs Claude Code 2.1.333 or newer; use 0.2.24 on 2.1.311 to 2.1.332. Plugins cannot declare a minimum Claude Code version, so older versions still load this one, but it is no longer tested there.
-- The dim "Enter saves" hint comes back as soon as Down or undo brings your edited text back, and after Claude Code reloads the plugin. Before, it stayed away until your next keystroke.
+- The dim "Enter saves" hint comes back as soon as Down or undo brings your edited text back. Before, it stayed away until your next keystroke.
 - The notice about skipped snippet files is now one line on the notification bar by the prompt, and a newer one replaces it instead of adding a second.
 - Enter on an edited snippet body is saved even when Claude Code is still running its session start hooks. Before, that Enter could send the body to Claude and leave the snippet unchanged.
 - In a short terminal, the picker below the transcript drops its key hint line when that leaves room for more results. Before, it could show one result per page.

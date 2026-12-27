@@ -1282,6 +1282,8 @@ describe('insert at the caret with ;;', () => {
   test('a repeated session.start keeps an open body edit, so Enter still saves it and the ;; draft comes back', async ($, on) => {
     const { w, ui, clock } = await editBodyFromTrigger($, on, sessionStarts)
     await startSession($)
+    await clock.advance(1)
+    expect(w.paints).toEqual([])
     await clock.advance(250)
     expect(w.statuses[w.statuses.length - 1]).toMatch(/^Editing snippet "Plan before coding"/)
     const r = await $.prompt.submit({ text: 'Edited across a reload', wait: false, origin: { kind: 'composer' } })

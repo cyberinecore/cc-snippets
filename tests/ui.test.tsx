@@ -13,10 +13,10 @@ const FIXTURES: Record<string, string> = {
   [`${ROOT}/broken.md`]: '---\ndesc: no title here\n---\nbody\n',
 }
 
-type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[]; refusal: string | null; toasts: string[]; statuses: Array<string | undefined>; store: Map<string, unknown>; failStore: boolean; isCommandRunning: boolean; dropSubmit: string | null; paints: Array<{ text?: string; decorations: unknown[] }>; toastOptions: Array<{ place?: string; key?: string }> }
+type World = { files: Map<string, { text: string; mtimeMs: number }>; links: Map<string, string>; reads: string[]; failWrites: boolean; fills: string[]; cursors: Array<number | undefined>; honorCursor: boolean; decorations: unknown[]; submits: string[]; box: { text: string; cursor: number }; opens: number; focuses: string[]; refusal: string | null; toasts: string[]; statuses: Array<string | undefined>; store: Map<string, unknown>; failStore: boolean; failRemove: boolean; failSubmit: boolean; programs: string[]; isCommandRunning: boolean; dropSubmit: string | null; paints: Array<{ text?: string; decorations: unknown[] }>; toastOptions: Array<{ place?: string; key?: string }> }
 
 function world(on: On, options: { isPlaced?: boolean; env?: Record<string, string>; project?: string } = {}): World {
-  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [], refusal: null, toasts: [], statuses: [], store: new Map(), failStore: false, isCommandRunning: false, dropSubmit: null, paints: [], toastOptions: [] }
+  const w: World = { files: new Map(), links: new Map(), reads: [], failWrites: false, fills: [], cursors: [], honorCursor: true, decorations: [], submits: [], box: { text: '', cursor: 0 }, opens: 0, focuses: [], refusal: null, toasts: [], statuses: [], store: new Map(), failStore: false, failRemove: false, failSubmit: false, programs: [], isCommandRunning: false, dropSubmit: null, paints: [], toastOptions: [] }
   let tick = 1
   for (const [p, text] of Object.entries(FIXTURES)) w.files.set(p, { text, mtimeMs: tick++ })
   const isDir = (p: string) => p === '/' || [...w.files.keys()].some(f => f.startsWith(`${p}/`))
@@ -60,9 +60,14 @@ function world(on: On, options: { isPlaced?: boolean; env?: Record<string, strin
     w.files.set(realOf(e.path), { text: e.text, mtimeMs: tick++ })
     return { value: undefined }
   })
+  on('fs.remove', async ($, e) => {
+    if (w.failRemove || !w.files.has(e.path)) return { deny: `ENOENT ${e.path}` }
+    w.files.delete(e.path)
+    return { value: undefined }
+  })
   on('process.run', async ($, e) => {
-    if (e.argv[0] === 'rm') w.files.delete(e.argv[e.argv.length - 1] ?? '')
-    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    w.programs.push(e.argv.join(' '))
+    return { deny: 'the plugin runs no program' }
   })
   on('session.repo', async () => ({ value: null }))
   on('session.root', async () => ({ value: options.project ?? '' }))
@@ -96,6 +101,7 @@ function world(on: On, options: { isPlaced?: boolean; env?: Record<string, strin
   })
   on('prompt.submit', async ($, e) => {
     if (w.isCommandRunning) return { drop: 'called from a command.run hook, it would wait on the turn this hook is holding' }
+    if (w.failSubmit) throw new Error('the session is closing')
     if (w.dropSubmit !== null) return { drop: w.dropSubmit }
     w.submits.push(e.text)
     return { text: e.text }
@@ -529,6 +535,34 @@ describe('manage', () => {
     await ui.unmount()
   })
 
+  test('a send that fails is said in a toast and counts no use', async ($, on) => {
+    const w = world(on)
+    w.failSubmit = true
+    await $.command.run(run('tests'))
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(60, 'dock') })
+    await ui.press({ key: `r:${ROOT}/write-tests.md` })
+    expect(w.toasts).toHaveLength(1)
+    expect(w.toasts[0]).toMatch(/^snippets: not applied \(/)
+    expect(w.store.get('usage')).toBeUndefined()
+    await ui.unmount()
+  })
+
+  for (const failRemove of [false, true]) {
+    test(failRemove ? 'Delete does not claim success when the file cannot be removed' : 'Delete removes the file through the file API and runs no program', async ($, on) => {
+      const w = world(on)
+      w.failRemove = failRemove
+      await $.command.run(run('plan'))
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(60, 'dock') })
+      await ui.press({ key: 'details' })
+      await ui.press({ key: 'del' })
+      await ui.press({ key: 'confirm' })
+      expect(w.files.has(`${ROOT}/multi-line.md`)).toBe(failRemove)
+      expect(w.toasts.filter(t => t.includes('deleted'))).toHaveLength(failRemove ? 0 : 1)
+      expect(w.programs).toEqual([])
+      await ui.unmount()
+    })
+  }
+
   test('a snippet insert the prompt box refuses says it was not inserted', async ($, on) => {
     const w = world(on)
     w.refusal = 'dialog'
@@ -711,6 +745,18 @@ describe('manage', () => {
     expect(w.fills.slice(before)).toEqual([''])
     await changeOf($.prompt)({ text: 'Saved body', cursor: 10, origin: { kind: 'engine' } })
     expect(w.fills).toHaveLength(before + 1)
+  })
+
+  test('the saved body is remembered in the session state until it is put back, so a plugin reload does not lose it', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    const state = stateOf(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    await $.prompt.submit({ text: 'Saved body', wait: false, origin: { kind: 'composer' } })
+    expect(state.get('savedEcho')).toEqual({ body: 'Saved body' })
+    await changeOf($.prompt)({ text: 'Saved body', cursor: 10, origin: { kind: 'engine' } })
+    expect(state.get('savedEcho')).toBeNull()
   })
 
   test('text typed while a body is being saved stays when the put-back body is taken out', async ($, on) => {
@@ -1190,6 +1236,35 @@ describe('insert at the caret with ;;', () => {
     expect(w.submits).toHaveLength(0)
     expect(w.box.text).toBe('keep this')
     await ui.unmount()
+  })
+
+  test('a session.start that finds another text in the box pauses the edit, so Enter sends that text and leaves the snippet as it was', async ($, on) => {
+    const { w, ui, clock } = await editBodyFromTrigger($, on, sessionStarts)
+    const before = lastWrite(w)
+    w.box = { text: 'a prompt typed while the plugin was off', cursor: 5 }
+    await startSession($)
+    await clock.advance(250)
+    expect(w.toasts.filter(t => t.includes('the prompt changed while the plugin was not running'))).toHaveLength(1)
+    expect(w.statuses[w.statuses.length - 1]).toMatch(/^Paused editing snippet "Plan before coding"/)
+    const r = await $.prompt.submit({ text: 'a prompt typed while the plugin was off', wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toBeUndefined()
+    expect(w.submits).toEqual(['a prompt typed while the plugin was off'])
+    expect(lastWrite(w)).toBe(before)
+    await expectDraftBackOnce($, w)
+    await ui.unmount()
+  })
+
+  test('a held ;; draft the prompt box refuses when the picker cannot open is kept, said so, and comes back on /sn cancel', async ($, on) => {
+    const w = world(on, { isPlaced: false })
+    const clock = mock.clock(on)
+    await $.command.run(run('reload'))
+    w.refusal = 'dialog'
+    await editOf($.prompt)(typeTrigger('keep ;this', 6))
+    await clock.advance(1)
+    expect(w.toasts).toEqual(['snippets: Your draft was not put back (the prompt box did not take it); it is kept, /sn cancel tries again.'])
+    w.refusal = null
+    expect((await $.command.run(run('cancel'))).text).toBe('snippets: no edit was open. Your draft is back in the prompt.')
+    expect(w.box).toEqual({ text: 'keep this', cursor: 5 })
   })
 
   test('a repeated session.start over an empty box ends the body edit after the grace, so the next prompt is sent, and keeps the draft across another start', async ($, on) => {

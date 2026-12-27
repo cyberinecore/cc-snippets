@@ -451,7 +451,7 @@ async function applySnippet($: EngineInterface, s: Snippet, values: Record<strin
   const rendered = renderBody(s.body, values, clockValues(new Date()))
   const { value: holding } = await $.state.get(heldRef)
   if (mode === 'submit' && !holding) {
-    const sent = await $.prompt.submit({ text: rendered.text }).catch((err: unknown) => ({ drop: reasonOf(err) }))
+    const sent = await $.prompt.submit({ text: rendered.text })
     if (sent.drop !== undefined) return { kind: 'refused', reason: sent.drop }
     return { kind: 'submitted' }
   }

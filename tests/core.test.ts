@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Snippet } from '../types'
 import { cleanFolder, effectiveMode, folderOf, isUnder, joinPath, mergeSources, parseFrontmatter, parseSnippet, recallValues, rememberValues, replacesGlobal, serializeSnippet, slugFromPath, slugify, titleFromDraft, trashSlug } from '../src/model'
 import { clockValues, placeholdersOf, renderBody } from '../src/placeholders'
-import { rank, reorderPinned } from '../src/search'
+import { countOf, rank, reorderPinned } from '../src/search'
 import { cellWidth, draftRefusalNote, fillRefusalNote, fit, padStartCells, plainLine, rowColumns, textRows, wrappedRows } from '../src/look'
 import { insertAt, redirectEdit } from '../src/caret'
 
@@ -110,6 +110,13 @@ describe('search ranking', () => {
   test('every token must match', async () => {
     expect(rank(list, 'review git').map(s => s.slug)).toEqual(['review-diff'])
     expect(rank(list, 'zzz')).toHaveLength(0)
+  })
+
+  test('a slug that names an object method has no use until it is used', async () => {
+    const odd = [{ ...list[0]!, slug: 'constructor', title: 'Zed' }, ...list]
+    expect(countOf({}, 'constructor')).toBe(0)
+    expect(countOf({ constructor: 2 } as unknown as Record<string, number>, 'constructor')).toBe(2)
+    expect(rank(odd, '', { explain: 3 }).map(s => s.slug)).toEqual(['explain', 'review-diff', 'write-tests', 'constructor'])
   })
 
   test('empty query orders by usage, then title', async () => {

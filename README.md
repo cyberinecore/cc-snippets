@@ -24,6 +24,12 @@ claude plugin marketplace add cyberinecore/cc-snippets
 claude plugin install cyberine-snippets@cyberine-snippets
 ```
 
+The two shell steps in one command:
+
+```
+claude plugin install cyberine-snippets --marketplace cyberinecore/cc-snippets
+```
+
 To try a local checkout for one session instead:
 
 ```
@@ -111,7 +117,7 @@ Details shows the whole snippet. Enter applies it in its own mode; the other act
 
 ![The details screen](assets/screenshot-details.png)
 
-Editing a body: the plugin puts the body into the prompt box and the status line and a dim hint after the text say so. Change it there (multi-line works as usual), then press Enter: the text is saved to the snippet file instead of being sent to Claude. `/sn cancel`, or clearing the prompt box, stops editing without saving. Recalling a history entry pauses the edit: Enter then sends that entry to Claude as usual and ends the edit, and coming back to your edited text (Down, as Claude Code puts your draft back, or undo with `Ctrl+_`) resumes it. Slash commands typed while editing still run. If Claude Code reloads the plugin meanwhile, an open body edit and a held `;;` draft stay as they are.
+Editing a body: the plugin puts the body into the prompt box and the status line and a dim hint after the text say so. Change it there (multi-line works as usual), then press Enter: the text is saved to the snippet file instead of being sent to Claude. `/sn cancel`, or clearing the prompt box, stops editing without saving. Recalling a history entry pauses the edit: Enter then sends that entry to Claude as usual and ends the edit, and coming back to your edited text (Down, as Claude Code puts your draft back, or undo with `Ctrl+_`) resumes it. Slash commands typed while editing still run. If Claude Code reloads the plugin meanwhile, an open body edit and a held `;;` draft stay as they are. If the prompt box then holds another text than the plugin last saw, the edit is paused and a notice says so: Enter sends that text to Claude, and `/sn cancel` stops the edit.
 
 When you opened the body from `;;`, saving it or `/sn cancel` puts your earlier draft back in the prompt box. If the edit ends any other way (you empty the box, stash it with Ctrl+S, send a recalled entry, or the snippet file is gone), the plugin does not touch the box: it keeps that draft, says so, and the next `/sn cancel` puts it back, once. A draft the prompt box refuses to take back is kept the same way. Only the latest such draft is kept, and only until the session ends.
 
@@ -154,9 +160,9 @@ The picker keeps the snippets it loaded. When you open it, it compares the file 
 - What it puts in a prompt it submits (`prompt.submit`): only the text of a snippet you picked whose `mode` is `submit`, or that you chose to submit in Details, with the placeholder values you typed, after you chose it. A project snippet that replaces a global one is never submitted. It never adds the content of any other file, the conversation or your draft.
 - The prompt box (`prompt.read`, `prompt.fill`): it reads the draft only to insert a snippet at your caret, to hold the draft while the `;;` picker is open, and to save a draft or an edited body as a snippet file. The draft goes back into the prompt box or into that snippet file, nowhere else. While a body edit or a held draft is active, Enter in the prompt box saves or is held back instead of sending. It never reads the conversation transcript, Claude's memory or chat history.
 - Files it writes (`fs.write`): only snippet `.md` files inside the snippet folders above: a snippet you create, edit, pin, move or restore, and the copy of a deleted or renamed snippet in the `.trash` folder of its snippet folder. Every write and removal is checked to stay inside those folders; it never writes build, start-up, settings or instruction files.
-- Programs it runs (`process.run`): one program, `rm -f -- <file>`, with a fixed program name and no shell. It runs only after the snippet's text was copied to its new place (the `.trash` folder, the folder you moved it to, or back out of `.trash`), to remove the file it was copied from when you delete, rename, move or restore a snippet; the path is always a snippet file inside the snippet folders. Claude Code's file API has no delete, which is why it is needed. It sends nothing anywhere.
+- Programs it runs: none. When you delete, rename, move or restore a snippet, its text is first copied to its new place (the `.trash` folder, the folder you moved it to, or back out of `.trash`), and then the file it was copied from is removed with Claude Code's file API (`fs.remove`); the path is always a snippet file inside the snippet folders.
 - Hooks it registers, and what each does:
-  - `session.start`: registers `/snippets` and `/sn`, loads the snippet folders, and says how many files it skipped, once per set of skipped files. Claude Code raises it again when it reloads the plugin: an open body edit then goes on (or stops, if the prompt box is empty), and a held `;;` draft stays held, with the picker opened again if its pane is gone.
+  - `session.start`: registers `/snippets` and `/sn`, loads the snippet folders, and says how many files it skipped, once per set of skipped files. Claude Code raises it again when it reloads the plugin: an open body edit then goes on (or stops, if the prompt box is empty, or pauses, if the box holds another text than the plugin last saw), and a held `;;` draft stays held, with the picker opened again if its pane is gone.
   - `command.run` for `/snippets` and `/sn`: runs the subcommands above.
   - `ui.render` and `ui.focus` for its own pane only: draws the picker and remembers which result is focused, for the preview and for `o`, `d`, Details and Delete.
   - `ui.render` for the hint line under the prompt: reads whether the prompt is in shell mode, so `;;` opens nothing there. The line itself passes through unchanged.

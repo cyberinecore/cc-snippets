@@ -15,13 +15,17 @@ function tokenScore(s: Snippet, token: string): number {
   return 0
 }
 
+export function countOf(counts: Readonly<Usage>, slug: string): number {
+  return Object.hasOwn(counts, slug) ? (counts[slug] ?? 0) : 0
+}
+
 export type RankOptions = { recent?: Usage; by?: SortBy; pinOrder?: readonly string[] }
 
 export function rank(snippets: readonly Snippet[], query: string, usage: Usage = {}, options: RankOptions = {}): Snippet[] {
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
   const recent = options.recent ?? {}
-  const used = (s: Snippet) => usage[s.slug] ?? 0
-  const last = (s: Snippet) => recent[s.slug] ?? 0
+  const used = (s: Snippet) => countOf(usage, s.slug)
+  const last = (s: Snippet) => countOf(recent, s.slug)
   const order = options.pinOrder ?? []
   const pin = (s: Snippet) => {
     if (!s.pinned) return Number.MAX_SAFE_INTEGER

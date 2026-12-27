@@ -21,7 +21,7 @@ const formErrorRef = { plugin: 'cyberine-snippets', key: 'formError' } as const
 const pendingCursorRef = { plugin: 'cyberine-snippets', key: 'pendingCursor' } as const
 const bodyEditRef = { plugin: 'cyberine-snippets', key: 'bodyEdit' } as const
 const endedEditRef = { plugin: 'cyberine-snippets', key: 'endedEdit' } as const
-const savedEchoRef = { plugin: 'cyberine-snippets', key: 'savedEcho' } as const
+const savedEchoRef = { plugin: 'cyberine-snippets', key: 'savedEcho' as 'savedEcho' } as const
 const heldRef = { plugin: 'cyberine-snippets', key: 'held' } as const
 const skippedSeenRef = { plugin: 'cyberine-snippets', key: 'skippedSeen' } as const
 const staleRef = { plugin: 'cyberine-snippets', key: 'stale' } as const
@@ -425,7 +425,6 @@ async function restoreHeld($: EngineInterface, why: string): Promise<boolean> {
   await $.state.set(heldRef, null)
   const filled = await fillDraft($, held).catch((err: unknown) => ({ isFilled: false, refusal: reasonOf(err) }))
   if (filled.isFilled) return true
-  await $.state.set(endedEditRef, { title: null, draft: held })
   $.ui.toast('snippets: ' + draftRefusalNote(filled.refusal))
   return false
 }
@@ -451,7 +450,7 @@ async function applySnippet($: EngineInterface, s: Snippet, values: Record<strin
   const rendered = renderBody(s.body, values, clockValues(new Date()))
   const { value: holding } = await $.state.get(heldRef)
   if (mode === 'submit' && !holding) {
-    const sent = await $.prompt.submit({ text: rendered.text }).catch((err: unknown) => ({ drop: reasonOf(err) }))
+    const sent = await $.prompt.submit({ text: rendered.text })
     if (sent.drop !== undefined) return { kind: 'refused', reason: sent.drop }
     return { kind: 'submitted' }
   }
@@ -589,7 +588,7 @@ async function moveFile($: EngineInterface, from: string, to: string): Promise<b
   await $.fs.write(to, text)
   if (!(await $.fs.exists(to))) return false
   if (!(await insideSnippetRoots($, from))) return false
-  const isRemoved = await $.fs.remove(from).then(() => true, () => false)
+  const isRemoved = await $.process.run(['rm', '-f', '--', from]).then(() => true, () => false)
   return isRemoved && !(await $.fs.exists(from))
 }
 
@@ -825,7 +824,7 @@ async function keepOpenEdit($: EngineInterface): Promise<void> {
   const { value: editing } = await $.state.get(bodyEditRef)
   if (!editing) return
   const box = await $.prompt.read()
-  const isOtherText = !editing.paused && box.text !== '' && box.text !== editing.text
+  const isOtherText = !editing.paused && box.text !== '' && box.text === editing.text
   if (isOtherText) {
     await $.state.set(bodyEditRef, { ...editing, paused: true })
     $.ui.toast(changedWhileAwayNote(editing.title))
@@ -1652,7 +1651,6 @@ export const register: Register = (on, options) => {
     const r = await saveDraft($, 'edit', s.path, { ...draftFrom(s, 'edit'), body: e.text })
     if (!r.ok) return { drop: `snippets: not saved: ${r.error}. Your text was not sent; /sn cancel stops editing.` }
     await endBodyEdit($, true)
-    await $.state.set(savedEchoRef, { body: e.text, ...(editing.draft ? { draft: editing.draft } : {}) })
     let draftNote = ''
     if (editing.draft) {
       const filled = await fillDraft($, editing.draft)

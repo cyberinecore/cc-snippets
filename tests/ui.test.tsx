@@ -651,6 +651,42 @@ describe('manage', () => {
     expect((await $.command.run(run('cancel'))).text).toBe('snippets: nothing was being edited')
   })
 
+  const EDITED = 'Before writing code:\n1. Restate the goal.\n2. List the files.'
+
+  test('an Enter whose submit arrives after the clear grace still saves the body, once', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    const clock = mock.clock(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    const edited = EDITED + ' Late.'
+    await changeOf($.prompt)({ text: edited, cursor: edited.length, origin: { kind: 'undo' } })
+    await changeOf($.prompt)({ text: '', cursor: 0, origin: { kind: 'clear' } })
+    await clock.advance(5000)
+    const r = await $.prompt.submit({ text: edited, wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/saved the body of "Plan before coding"/)
+    expect(w.submits).toHaveLength(0)
+    expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toMatch(/List the files\. Late\./)
+    const again = await $.prompt.submit({ text: edited, wait: false, origin: { kind: 'composer' } })
+    expect(again.drop).toBeUndefined()
+    expect(w.submits).toEqual([edited])
+  })
+
+  test('another prompt sent after a clear ended the edit is sent, and the edit does not come back', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    const clock = mock.clock(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    await changeOf($.prompt)({ text: '', cursor: 0, origin: { kind: 'clear' } })
+    await clock.advance(250)
+    for (const text of ['a new prompt', EDITED]) {
+      const r = await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+      expect(r.drop).toBeUndefined()
+    }
+    expect(w.submits).toEqual(['a new prompt', EDITED])
+  })
+
   test('a save that fails after the Enter clear keeps body editing, so the next Enter does not send the body', async ($, on) => {
     if (!hasPromptChange($.prompt)) return
     const w = world(on)

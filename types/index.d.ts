@@ -88,6 +88,7 @@ declare module 'claude-code' {
       formError: string
       pendingCursor: PendingCursor | null
       bodyEdit: BodyEdit | null
+      lateEnter: BodyEdit | null
       endedEdit: EndedEdit | null
       held: HeldDraft | null
       savedEcho: SavedEcho | null

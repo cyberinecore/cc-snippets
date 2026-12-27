@@ -37,6 +37,7 @@ const trashPageRef = { plugin: 'cyberine-snippets', key: 'trashPage' } as const
 
 const PANE = 'snippets'
 const TOOLS_GAP = 2
+const MIN_PAGED_ROWS = 3
 const TAG_LABEL_CELLS = 20
 const DETAIL_MIN_BODY = 3
 const TRIGGER = ';;'
@@ -965,10 +966,11 @@ async function renderList($: EngineInterface, e: PaneEvent, limit: number | null
     return { layout, compact, size, pages, current, shown, focusedHit, isTwin, previewText, rows }
   }
   let plan = planFor(layoutFor(placement, budget, extraRows, pageSize), false)
-  if (limit !== null && plan.rows > limit) {
+  const overflows = limit !== null && plan.rows > limit
+  if (limit !== null && (overflows || (plan.pages > 1 && plan.size < MIN_PAGED_ROWS))) {
     const worstTools = wrappedRows([...pagerLabels(99, 1), ...toolLabels(hits[0], hits.some(s => s.pinned))], cols, TOOLS_GAP)
     const rows = Math.max(1, Math.min(pageSize, limit - topRows - twinRows - worstTools))
-    plan = planFor({ rows, previewLines: 0, showDesc: false, hasMargins: false }, true)
+    if (overflows || rows > plan.size) plan = planFor({ rows, previewLines: 0, showDesc: false, hasMargins: false }, true)
   }
   const { layout, compact, size, pages, current, shown, focusedHit, isTwin, previewText } = plan
   const col = rowColumns(cols, shown.map(s => s.slug))

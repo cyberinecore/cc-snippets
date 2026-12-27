@@ -270,6 +270,23 @@ describe('page size', () => {
     await ui.unmount()
   })
 
+  test('a short inline body that fits only one full-layout result takes the compact form to show more', async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on)
+    for (let i = 0; i < 12; i++) w.files.set(`${ROOT}/extra-${i}.md`, { text: `---\ntitle: Extra ${i}\n---\nbody ${i}\n`, mtimeMs: 100 + i })
+    await $.command.run(run(''))
+    const short = { ...paneProps(86, 'inline'), scroll: { offset: 0, bodyRows: 6 } }
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: short, viewport: { columns: 90, rows: 24 } })
+    await ui.redraw()
+    await clock.advance(1)
+    await ui.redraw()
+    const resultRows = (await ui.findAll({ type: 'Button' })).filter(b => (b.key ?? '').startsWith('r:')).length
+    expect(resultRows).toBe(3)
+    expect(await ui.find({ key: 'pager' })).toBeUndefined()
+    expect(await ui.find({ key: 'next' })).toBeDefined()
+    await ui.unmount()
+  })
+
   test('details of a long snippet in a short inline body keep the title and actions and cut the body', async ($, on) => {
     const w = world(on)
     const clock = mock.clock(on)

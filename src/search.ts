@@ -16,7 +16,7 @@ function tokenScore(s: Snippet, token: string): number {
 }
 
 export function countOf(counts: Readonly<Usage>, slug: string): number {
-  return counts[slug] ?? 0
+  return Object.hasOwn(counts, slug) ? (counts[slug] ?? 0) : 0
 }
 
 export type RankOptions = { recent?: Usage; by?: SortBy; pinOrder?: readonly string[] }

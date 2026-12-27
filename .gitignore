@@ -168,6 +168,5 @@ __pycache__/
 .codex/.env
 .opencode/auth.json
 
-# ContextQ: share the board binding, keep machine state local
-.contextq/*
-!.contextq/config.json
+# ContextQ: board binding and state stay on each machine
+.contextq/

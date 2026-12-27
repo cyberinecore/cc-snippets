@@ -540,7 +540,7 @@ describe('manage', () => {
     w.failSubmit = true
     await $.command.run(run('tests'))
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(60, 'dock') })
-    await ui.press({ key: `r:${ROOT}/write-tests.md` })
+    await ui.press({ key: `r:${ROOT}/sub/write-tests.md` })
     expect(w.toasts).toHaveLength(1)
     expect(w.toasts[0]).toMatch(/^snippets: not applied \(/)
     expect(w.store.get('usage')).toBeUndefined()

@@ -270,6 +270,23 @@ describe('page size', () => {
     await ui.unmount()
   })
 
+  test('a short inline body that fits only one full-layout result takes the compact form to show more', async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on)
+    for (let i = 0; i < 12; i++) w.files.set(`${ROOT}/extra-${i}.md`, { text: `---\ntitle: Extra ${i}\n---\nbody ${i}\n`, mtimeMs: 100 + i })
+    await $.command.run(run(''))
+    const short = { ...paneProps(86, 'inline'), scroll: { offset: 0, bodyRows: 6 } }
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: short, viewport: { columns: 90, rows: 24 } })
+    await ui.redraw()
+    await clock.advance(1)
+    await ui.redraw()
+    const resultRows = (await ui.findAll({ type: 'Button' })).filter(b => (b.key ?? '').startsWith('r:')).length
+    expect(resultRows).toBe(3)
+    expect(await ui.find({ key: 'pager' })).toBeUndefined()
+    expect(await ui.find({ key: 'next' })).toBeDefined()
+    await ui.unmount()
+  })
+
   test('details of a long snippet in a short inline body keep the title and actions and cut the body', async ($, on) => {
     const w = world(on)
     const clock = mock.clock(on)
@@ -632,6 +649,42 @@ describe('manage', () => {
     expect(r.drop).toMatch(/saved the body of "Plan before coding"/)
     await clock.advance(250)
     expect((await $.command.run(run('cancel'))).text).toBe('snippets: nothing was being edited')
+  })
+
+  const EDITED = 'Before writing code:\n1. Restate the goal.\n2. List the files.'
+
+  test('an Enter whose submit arrives after the clear grace still saves the body, once', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    const clock = mock.clock(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    const edited = EDITED + ' Late.'
+    await changeOf($.prompt)({ text: edited, cursor: edited.length, origin: { kind: 'undo' } })
+    await changeOf($.prompt)({ text: '', cursor: 0, origin: { kind: 'clear' } })
+    await clock.advance(5000)
+    const r = await $.prompt.submit({ text: edited, wait: false, origin: { kind: 'composer' } })
+    expect(r.drop).toMatch(/saved the body of "Plan before coding"/)
+    expect(w.submits).toHaveLength(0)
+    expect(w.files.get(`${ROOT}/multi-line.md`)?.text).toMatch(/List the files\. Late\./)
+    const again = await $.prompt.submit({ text: edited, wait: false, origin: { kind: 'composer' } })
+    expect(again.drop).toBeUndefined()
+    expect(w.submits).toEqual([edited])
+  })
+
+  test('another prompt sent after a clear ended the edit is sent, and the edit does not come back', async ($, on) => {
+    if (!hasPromptChange($.prompt)) return
+    const w = world(on)
+    const clock = mock.clock(on)
+    engineChange(on)
+    await startBodyEdit($, w)
+    await changeOf($.prompt)({ text: '', cursor: 0, origin: { kind: 'clear' } })
+    await clock.advance(250)
+    for (const text of ['a new prompt', EDITED]) {
+      const r = await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+      expect(r.drop).toBeUndefined()
+    }
+    expect(w.submits).toEqual(['a new prompt', EDITED])
   })
 
   test('a save that fails after the Enter clear keeps body editing, so the next Enter does not send the body', async ($, on) => {
@@ -1229,6 +1282,8 @@ describe('insert at the caret with ;;', () => {
   test('a repeated session.start keeps an open body edit, so Enter still saves it and the ;; draft comes back', async ($, on) => {
     const { w, ui, clock } = await editBodyFromTrigger($, on, sessionStarts)
     await startSession($)
+    await clock.advance(1)
+    expect(w.paints).toEqual([])
     await clock.advance(250)
     expect(w.statuses[w.statuses.length - 1]).toMatch(/^Editing snippet "Plan before coding"/)
     const r = await $.prompt.submit({ text: 'Edited across a reload', wait: false, origin: { kind: 'composer' } })

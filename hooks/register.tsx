@@ -21,6 +21,7 @@ const formErrorRef = { plugin: 'cyberine-snippets', key: 'formError' } as const
 const pendingCursorRef = { plugin: 'cyberine-snippets', key: 'pendingCursor' } as const
 const bodyEditRef = { plugin: 'cyberine-snippets', key: 'bodyEdit' } as const
 const endedEditRef = { plugin: 'cyberine-snippets', key: 'endedEdit' } as const
+const lateEnterRef = { plugin: 'cyberine-snippets', key: 'lateEnter' } as const
 const savedEchoRef = { plugin: 'cyberine-snippets', key: 'savedEcho' } as const
 const heldRef = { plugin: 'cyberine-snippets', key: 'held' } as const
 const skippedSeenRef = { plugin: 'cyberine-snippets', key: 'skippedSeen' } as const
@@ -37,6 +38,7 @@ const trashPageRef = { plugin: 'cyberine-snippets', key: 'trashPage' } as const
 
 const PANE = 'snippets'
 const TOOLS_GAP = 2
+const MIN_PAGED_ROWS = 3
 const TAG_LABEL_CELLS = 20
 const DETAIL_MIN_BODY = 3
 const TRIGGER = ';;'
@@ -765,6 +767,7 @@ async function editBodyInPrompt($: EngineInterface, target: Saved): Promise<void
   }
   const { value: held } = await $.state.get(heldRef)
   await $.state.set(heldRef, null)
+  await $.state.set(lateEnterRef, null)
   await $.state.set(bodyEditRef, { slug: target.slug, title: target.title, path: target.path, text: target.body, paused: false, seq: 0, ...(held && held.text ? { draft: held } : {}) })
   $.ui.status(editingStatus(target.title))
 }
@@ -794,7 +797,23 @@ async function endAfterClear($: EngineInterface, path: string, seq: number): Pro
   const { value: editing } = await $.state.get(bodyEditRef)
   if (!editing || editing.path !== path || editing.seq !== seq) return
   await endBodyEdit($)
+  if (!editing.paused) await $.state.set(lateEnterRef, editing)
   $.ui.toast(stoppedNote(editing.title, editing.draft !== undefined))
+}
+
+async function reopenForLateEnter($: EngineInterface, submitted: string): Promise<void> {
+  const { value: late } = await $.state.get(lateEnterRef)
+  if (!late) return
+  await $.state.set(lateEnterRef, null)
+  const { value: editing } = await $.state.get(bodyEditRef)
+  if (editing || late.text.trim() !== submitted.trim()) return
+  await $.state.set(bodyEditRef, late)
+  $.ui.status(editingStatus(late.title))
+}
+
+async function dropLateEnter($: EngineInterface, boxText: string): Promise<void> {
+  const { value: late } = await $.state.get(lateEnterRef)
+  if (late && boxText.trim() === late.text.trim()) await $.state.set(lateEnterRef, null)
 }
 
 async function endBodyEdit($: EngineInterface, saved = false): Promise<void> {
@@ -807,6 +826,7 @@ async function endBodyEdit($: EngineInterface, saved = false): Promise<void> {
 }
 
 async function cancelEdit($: EngineInterface): Promise<string> {
+  await $.state.set(lateEnterRef, null)
   const { value: editing } = await $.state.get(bodyEditRef)
   const { value: ended } = await $.state.get(endedEditRef)
   if (editing) await endBodyEdit($)
@@ -832,7 +852,6 @@ async function keepOpenEdit($: EngineInterface): Promise<void> {
   }
   $.ui.status(editing.paused || isOtherText ? pausedStatus(editing.title) : editingStatus(editing.title))
   if (box.text === '') $.clock.after(CLEAR_GRACE_MS, () => { void endAfterClear($, editing.path, editing.seq) })
-  else $.clock.after(0, () => { void repaintHint($) })
 }
 
 async function keepHeldDraft($: EngineInterface): Promise<void> {
@@ -965,10 +984,11 @@ async function renderList($: EngineInterface, e: PaneEvent, limit: number | null
     return { layout, compact, size, pages, current, shown, focusedHit, isTwin, previewText, rows }
   }
   let plan = planFor(layoutFor(placement, budget, extraRows, pageSize), false)
-  if (limit !== null && plan.rows > limit) {
+  const overflows = limit !== null && plan.rows > limit
+  if (limit !== null && (overflows || (plan.pages > 1 && plan.size < MIN_PAGED_ROWS))) {
     const worstTools = wrappedRows([...pagerLabels(99, 1), ...toolLabels(hits[0], hits.some(s => s.pinned))], cols, TOOLS_GAP)
     const rows = Math.max(1, Math.min(pageSize, limit - topRows - twinRows - worstTools))
-    plan = planFor({ rows, previewLines: 0, showDesc: false, hasMargins: false }, true)
+    if (overflows || rows > plan.size) plan = planFor({ rows, previewLines: 0, showDesc: false, hasMargins: false }, true)
   }
   const { layout, compact, size, pages, current, shown, focusedHit, isTwin, previewText } = plan
   const col = rowColumns(cols, shown.map(s => s.slug))
@@ -1630,6 +1650,8 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     await $.state.set(savedEchoRef, null)
+    // DECISION: a submit that carries the body of an edit just ended by a clear is saved, not sent, because the first Enter of a session waits for SessionStart hooks longer than CLEAR_GRACE_MS.
+    if (e.origin.kind === 'composer') await reopenForLateEnter($, e.text)
     const { value: holding } = await $.state.get(heldRef)
     if (holding && e.origin.kind === 'composer' && !e.text.trimStart().startsWith('/')) {
       $.ui.log('trigger: blocked a composer submit while a draft is held', { to: 'debug' })
@@ -1691,6 +1713,7 @@ export const register: Register = (on, options) => {
       if (redirected) return { text: redirected.text, cursor: redirected.cursor }
     }
     const result = await next(e)
+    await dropLateEnter($, result.text)
     const { value: editing } = await $.state.get(bodyEditRef)
     if (!editing || editing.paused) return result
     if (result.text === '') {
@@ -1706,6 +1729,7 @@ export const register: Register = (on, options) => {
     const change = e as unknown as PromptChangeLike
     if (change.origin.kind === 'plugin' && change.origin.name === PLUGIN_NAME) return next(e)
     await $.state.set(pendingCursorRef, null)
+    await dropLateEnter($, change.text)
     const { value: echo } = change.origin.kind === 'engine' ? await $.state.get(savedEchoRef) : { value: null }
     if (echo) {
       const { body, draft } = echo
